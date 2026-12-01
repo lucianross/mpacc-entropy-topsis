@@ -639,7 +639,8 @@ with tab4:
 
                     valid_pair = fin_df[["Ci", title_lbl]].dropna()
                     p_corr = valid_pair["Ci"].corr(valid_pair[title_lbl], method="pearson")
-                    s_corr = valid_pair["Ci"].corr(valid_pair[title_lbl], method="spearman")
+                    # 使用原生 rank().corr() 计算 Spearman 秩相关，避免云端缺失 scipy 时报错
+                    s_corr = valid_pair["Ci"].rank().corr(valid_pair[title_lbl].rank(), method="pearson")
                     st.markdown(f"- **Pearson 相关**: `{p_corr:.4f}` | **Spearman 秩相关**: `{s_corr:.4f}`")
                 else:
                     st.info(f"未在当前观测期匹配到 {title_lbl} 数据。")
