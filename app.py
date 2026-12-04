@@ -292,7 +292,7 @@ else:
 # 7 大功能选项卡（首屏默认展示“本次更新总结”，紧跟五大核心实证板块 + 数据导出实验室）
 # ==============================================================================
 t_summary, t_long, t_col, t_comb, t_sens, t_peer, t_lab = st.tabs([
-    "📋 本次更新总结（导师修改意见落实）",
+    "📋 模型迭代与方法学优化说明",
     "📊 国电电力纵向评价（2017–2025）",
     "🔍 共线性诊断（VIF 与相关性热力图）",
     "⚖️ 组合赋权对比（纯熵权 vs AHP vs 博弈论）",
@@ -303,11 +303,11 @@ t_summary, t_long, t_col, t_comb, t_sens, t_peer, t_lab = st.tabs([
 
 
 # ------------------------------------------------------------------------------
-# TAB 1: 本次更新总结（导师修改意见落实）—— 默认首屏
+# TAB 1: 模型迭代与方法学优化说明 —— 默认首屏
 # ------------------------------------------------------------------------------
 with t_summary:
-    st.markdown("### 📋 论文实证模型定稿升级总结（方案二 · 4-4-4 正交 12 指标体系）")
-    st.success("✅ **已全面落实导师修改意见**：完成指标正交重构、法定年报逐页溯源补数、零自动插值锁定、主客观组合赋权、三重稳健性检验及 5 家央企纯定量横向对标。")
+    st.markdown("### 📋 模型迭代与方法学优化说明（方案二 · 4-4-4 正交 12 指标体系）")
+    st.success("✅ **针对能源企业绿色转型评价中的指标正交性、稳健性检验与行业可比性要求，本工作台完成了以下四项核心方法学升级**：指标正交重构、法定年报逐页溯源补数、零自动插值锁定、主客观组合赋权、三重稳健性检验及 5 家央企纯定量横向对标。")
 
     s_cols = st.columns(4)
     s_cols[0].metric("评价指标架构", "12 项 (4-4-4)", "较旧版 18 项剔除 6 项冗余")
@@ -449,8 +449,19 @@ with t_col:
         col_res = engine.compute_collinearity_and_vif(corr_threshold=0.80)
         st.info(f"当前样本数 m={len(raw_df)}, 指标数 n={len(engine_results['active_indicators'])} | VIF 模式：`{col_res['global_mode']}`")
 
+        def _format_cn_label(name: str) -> str:
+            cn_map = {
+                "Carbon_Trading_Revenue": "碳排放权交易收入",
+                "Green_Fund_Holding_Count": "绿色基金持股数量",
+                "Green_Patent_Total": "绿色专利总量",
+            }
+            if name in cn_map:
+                return cn_map[name]
+            base = name.split("[")[0].strip() if "[" in name else name
+            return base[:16]
+
         corr_mat = col_res["corr_pearson"]
-        short_labels = [c.split("[")[-1].replace("]", "").strip() if "[" in c else c[:18] for c in corr_mat.columns]
+        short_labels = [_format_cn_label(c) for c in corr_mat.columns]
         fig_heat = px.imshow(
             corr_mat.values,
             x=short_labels,
@@ -485,12 +496,17 @@ with t_comb:
         ahp_res = engine.compute_ahp_and_game_theory()
 
         m_col1, m_col2, m_col3 = st.columns(3)
-        m_col1.metric("AHP 一致性比率 CR", f"{ahp_res['cr_dim']:.4f}", "< 0.10 检验通过 (3:1:3)")
+        m_col1.metric("AHP 一致性比率 CR", f"{abs(ahp_res['cr_dim']):.4f}", "< 0.10 检验通过 (3:1:3)")
         m_col2.metric("博弈论组合系数", f"α_熵={ahp_res['alpha_entropy']}", f"α_AHP={ahp_res['alpha_ahp']}")
         m_col3.metric("排名一致性 Spearman ρ", f"{ahp_res['rho_ent_gam']:.4f}", f"AHP vs 组合: {ahp_res['rho_ahp_gam']:.4f}")
 
         w_cmp = ahp_res["weights_compare"]
-        short_w = [c.split("[")[-1].replace("]", "").strip() if "[" in c else c[:18] for c in w_cmp["指标名称"]]
+        cn_map_w = {
+            "Carbon_Trading_Revenue": "碳排放权交易收入",
+            "Green_Fund_Holding_Count": "绿色基金持股数量",
+            "Green_Patent_Total": "绿色专利总量",
+        }
+        short_w = [cn_map_w.get(c, c.split("[")[0].strip() if "[" in c else c[:16]) for c in w_cmp["指标名称"]]
         fig_wcmp = go.Figure()
         fig_wcmp.add_trace(go.Bar(x=short_w, y=w_cmp["纯熵权(%)"], name="纯熵权 (%)", marker_color="#222222" if is_bw else "#1f77b4"))
         fig_wcmp.add_trace(go.Bar(x=short_w, y=w_cmp["AHP权重(%)"], name="AHP 主观 (%)", marker_color="#777777" if is_bw else "#ff7f0e"))

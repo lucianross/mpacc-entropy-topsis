@@ -584,6 +584,8 @@ class UniversalTopsisEngine:
         ci = (lambda_max - n) / (n - 1)
         ri = RI_TABLE.get(n, 1.49)
         cr = ci / ri if ri > 0 else 0.0
+        if abs(cr) < 1e-12:
+            cr = 0.0
         return w, float(cr)
 
     def compute_ahp_and_game_theory(
@@ -671,7 +673,7 @@ class UniversalTopsisEngine:
         rho_ahp_gam = float(pd.Series(c_ahp).rank().corr(pd.Series(c_gam).rank()))
 
         return {
-            "cr_dim": round(cr_dim, 4),
+            "cr_dim": 0.0 if abs(round(cr_dim, 4)) == 0 else round(cr_dim, 4),
             "sub_crs": sub_crs,
             "alpha_entropy": round(float(alpha_star[0]), 4),
             "alpha_ahp": round(float(alpha_star[1]), 4),
