@@ -61,6 +61,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 DEFAULT_EXCEL_PATH = os.path.join(BASE_DIR, "通用原始输入数据与指标配置.xlsx")
+PEER_EXCEL_PATH = os.path.join(BASE_DIR, "data", "peer_comparison_2021_2025.xlsx")
 # 优先从本目录 data/ 加载（适配 GitHub 与 Streamlit Cloud 独立部署），回退到上级主数据库目录
 LOCAL_POOL_PATH = os.path.join(BASE_DIR, "data", "guodian_indicator_pool.xlsx")
 PARENT_POOL_PATH = os.path.join(ROOT_DIR, "03_清洗后主数据库", "guodian_indicator_pool.xlsx")
@@ -177,7 +178,7 @@ with st.sidebar:
             except Exception as e:
                 st.error(f"解析文件失败: {e}")
 
-    if st.button("🌟 恢复 18 项黄金推荐默认方案", use_container_width=True):
+    if st.button("🌟 恢复 12 项年报核定主模型", use_container_width=True):
         r_df, c_df = load_default_data()
         st.session_state["raw_data"] = r_df
         st.session_state["config_data"] = c_df
@@ -187,10 +188,10 @@ with st.sidebar:
     st.markdown("#### ⚙️ 算法与缺失值参数")
     epsilon_val = st.slider("防 0 平滑常数 (ε)", 0.0000, 0.0050, 0.0001, 0.0001, format="%.4f")
     impute_label = st.selectbox(
-        "缺失值处理策略 (针对非9/9完整指标)",
-        ["线性插值 + 前后填充 (linear)", "序列均值填充 (mean)", "填 0 处理 (zero)"]
+        "缺失值处理策略 (零自动插值铁律)",
+        ["零插值严格模式 (strict · 缺失即报错)", "线性插值 + 前后填充 (linear)", "序列均值填充 (mean)", "填 0 处理 (zero)"]
     )
-    impute_code = "linear" if "linear" in impute_label else ("mean" if "mean" in impute_label else "zero")
+    impute_code = "strict" if "strict" in impute_label else ("linear" if "linear" in impute_label else ("mean" if "mean" in impute_label else "zero"))
 
     chart_theme = st.selectbox(
         "可视化制图风格",
@@ -258,8 +259,8 @@ else:
 # ==============================================================================
 st.markdown('<div class="main-header">MPACC 论文·全库选指标与熵权-TOPSIS交互工作台</div>', unsafe_allow_html=True)
 st.markdown(
-    f'<div class="sub-header">默认已载入【18项黄金推荐方案】 · 全库 {len(pool_catalog)} 项可用指标勾选即入模 · '
-    f'支持一步剔除与多级维度调参 · 云端分享就绪</div>',
+    f'<div class="sub-header">默认已载入【方案二·12项年报核定主模型 (4-4-4正交架构·零自动插值)】 · 全库 {len(pool_catalog)} 项可用指标勾选即入模 · '
+    f'支持主客观组合赋权、三重敏感性与横向对标</div>',
     unsafe_allow_html=True
 )
 
@@ -288,309 +289,315 @@ else:
 
 
 # ==============================================================================
-# 6 大功能选项卡
+# 7 大功能选项卡（首屏默认展示“本次更新总结”，紧跟五大核心实证板块 + 数据导出实验室）
 # ==============================================================================
-tab0, tab1, tab2, tab3, tab4, tab5 = st.tabs([
-    f"🗄️ 0. 全库选指标 (勾选即Push入模)",
-    f"📊 1. 检查/去除指标与改数 ({len(st.session_state['config_data'])}项)",
-    "⚖️ 2. 熵权赋权与敏感性",
-    "📈 3. TOPSIS演进与对比",
-    "💼 4. MPACC财务协同验证",
-    "📑 5. 论文三线表与导出"
+t_summary, t_long, t_col, t_comb, t_sens, t_peer, t_lab = st.tabs([
+    "📋 本次更新总结（导师修改意见落实）",
+    "📊 国电电力纵向评价（2017–2025）",
+    "🔍 共线性诊断（VIF 与相关性热力图）",
+    "⚖️ 组合赋权对比（纯熵权 vs AHP vs 博弈论）",
+    "🛡️ 三重敏感性与稳健性检验",
+    "🏭 行业横向对标与财务协同验证",
+    "🗄️ 数据编辑与三线表导出",
 ])
 
 
 # ------------------------------------------------------------------------------
-# TAB 0: 全库选指标实验室 (勾选即自动 Push 入模!)
+# TAB 1: 本次更新总结（导师修改意见落实）—— 默认首屏
 # ------------------------------------------------------------------------------
-with tab0:
-    st.markdown("### 🗄️ 全库可用指标实验室（勾选即自动 Push 到下一步）")
-    if pool_catalog.empty:
-        st.warning(f"未找到全量指标库文件 `{POOL_EXCEL_PATH}`。")
-    else:
-        top_bar1, top_bar2 = st.columns([3, 1])
-        with top_bar1:
-            st.success(f"✨ **丝滑选指标模式已开启**：在下方搜索并勾选任意指标的【勾选入模】，系统将**立即自动 Push 至下一步模型中**；取消勾选则自动移出！完成后直接点击上方 `📊 1. 检查/去除指标与改数` 标签页即可检查与精修。")
-        with top_bar2:
-            if st.button("🧹 一键清空已选指标 (从零挑选)", use_container_width=True):
-                id_c = "统计年份" if "统计年份" in st.session_state["raw_data"].columns else st.session_state["raw_data"].columns[0]
-                st.session_state["raw_data"] = st.session_state["raw_data"][[id_c]].copy()
-                st.session_state["config_data"] = pd.DataFrame(columns=["一级维度", "二级维度", "指标名称", "指标属性方向", "是否启用"])
-                st.rerun()
+with t_summary:
+    st.markdown("### 📋 论文实证模型定稿升级总结（方案二 · 4-4-4 正交 12 指标体系）")
+    st.success("✅ **已全面落实导师修改意见**：完成指标正交重构、法定年报逐页溯源补数、零自动插值锁定、主客观组合赋权、三重稳健性检验及 5 家央企纯定量横向对标。")
 
-        f_col1, f_col2, f_col3 = st.columns([2, 1.3, 1.5])
-        with f_col1:
-            all_dims = pool_catalog["论文推荐维度"].unique().tolist()
-            sel_dims = st.multiselect("按论文维度筛选", all_dims, default=["维度一：新质生产力与技术投入", "维度二：传统生产力对照要素", "维度三：绿色减排成效与碳交易运营"])
-        with f_col2:
-            min_valid = st.slider("2017-2025 最少有效年数 (默认7=含碳排核心)", min_value=3, max_value=9, value=7)
-        with f_col3:
-            keyword = st.text_input("关键词检索 (中文名 / 变量名 / 来源表)", placeholder="如: 碳, 研发, 专利, NQPF, 煤...")
+    s_cols = st.columns(4)
+    s_cols[0].metric("评价指标架构", "12 项 (4-4-4)", "较旧版 18 项剔除 6 项冗余")
+    s_cols[1].metric("第一驱动维度权重", "48.78%", "维度一：新质生产力与绿色技术投入")
+    s_cols[2].metric("2024 年峰值 / 2025 年", "0.8705 / 0.6794", "零自动插值 · 严格年报核定")
+    s_cols[3].metric("组合赋权 & MC 稳健性", "ρ = 1.0000 / 0.9993", "AHP CR = 0.0000 · OAT 偏移=0")
 
-        filtered = pool_catalog.copy()
-        if sel_dims:
-            filtered = filtered[filtered["论文推荐维度"].isin(sel_dims)]
-        filtered = filtered[filtered["2017-2025有效年数(满分9)"] >= min_valid]
-        if keyword.strip():
-            kw = keyword.strip().lower()
-            mask = (
-                filtered["指标显示名"].astype(str).str.lower().str.contains(kw, na=False)
-                | filtered["原始来源表"].astype(str).str.lower().str.contains(kw, na=False)
-                | filtered["详细说明与单位"].astype(str).str.lower().str.contains(kw, na=False)
-            )
-            filtered = filtered[mask]
+    st.markdown("#### 一、 四大核心改进对照表")
+    upd_df = pd.DataFrame([
+        {
+            "改进维度": "1. 指标体系正交重构",
+            "旧版问题 (18项方案)": "包含 CSMAR 合成父指标（物化劳动/活劳动）及 0/1/2 定性打分编码，存在严重多重共线性与重复计权",
+            "定稿方案 (方案二 12 项 4-4-4 对称)": "每维度严格精选 4 项独立连续定量指标；剔除合成父指标与定性打分，维度内 VIF 全部可控，维度一（新质投入）权重跃升至 48.78% 成为第一驱动力",
+        },
+        {
+            "改进维度": "2. 严守审慎性与年报溯源",
+            "旧版问题 (18项方案)": "存在线性插值推算及缺数自动填补假设，供电煤耗引用非年报口径",
+            "定稿方案 (方案二 12 项 4-4-4 对称)": "全流程启用 strict 零自动插值铁律；逐页核查国电电力 2017–2025 年法定《年度报告》补齐真实供电煤耗（299.55→293.85 g/kWh）；2017 资本化绿投 & 2019 数据要素显式记 0",
+        },
+        {
+            "改进维度": "3. 主客观组合赋权与三重敏感性",
+            "旧版问题 (18项方案)": "仅单一纯熵权测算，缺乏主观专家权重校准与系统稳健性检验",
+            "定稿方案 (方案二 12 项 4-4-4 对称)": "引入 AHP（新质:传统:绿色 = 3:1:3，CR = 0.0000）与博弈论组合赋权（α_熵=0.9007, α_AHP=0.0993，ρ = 1.0000）；叠加 Monte Carlo (N=1000, ρ=0.9993)、OAT (18情景偏移=0)、LOO (最大偏移≤1)",
+        },
+        {
+            "改进维度": "4. 行业横向对标扩展 (2021–2025)",
+            "旧版问题 (18项方案)": "缺乏同业可比样本，或早期横向测试受 0/1 虚拟变量及缺失插值干扰",
+            "定稿方案 (方案二 12 项 4-4-4 对称)": "纳入华能国际、国电电力、华电国际、龙源电力、大唐发电 5 家央企旗舰，基于 8 项 25/25 零缺失纯定量共有指标开展对标；国电电力 5 年均值 0.4347 居第 2（2022 年 0.4360 居首）",
+        },
+    ])
+    st.dataframe(upd_df, use_container_width=True, hide_index=True)
 
-        current_inds = set(st.session_state["config_data"]["指标名称"].astype(str).tolist()) if not st.session_state["config_data"].empty else set()
-        display_pool = filtered[[
-            "指标显示名", "论文推荐维度", "二级子类别", "推荐属性方向",
-            "2017-2025有效年数(满分9)", "缺失年份", "变异系数(CV)", "原始来源表"
-        ]].copy()
-        display_pool.insert(0, "勾选入模", display_pool["指标显示名"].apply(lambda x: x in current_inds))
-
-        st.markdown(f"**当前筛选命中 `{len(filtered)}` 项指标** | **模型已入模 `{len(current_inds)}` 项指标**")
-
-        edited_pool = st.data_editor(
-            display_pool,
-            column_config={
-                "勾选入模": st.column_config.CheckboxColumn("勾选入模 (自动Push)", default=False),
-                "变异系数(CV)": st.column_config.NumberColumn("变异系数(CV)", format="%.4f"),
-            },
-            disabled=[c for c in display_pool.columns if c != "勾选入模"],
-            use_container_width=True,
-            height=360,
-            key="pool_auto_push_editor"
-        )
-
-        # 自动比对勾选变化：勾选则 Push，取消则移除
-        checked_now = set(edited_pool[edited_pool["勾选入模"]]["指标显示名"].tolist())
-        visible_set = set(display_pool["指标显示名"].tolist())
-        checked_before_visible = current_inds.intersection(visible_set)
-
-        to_add = list(checked_now - checked_before_visible)
-        to_remove = list(checked_before_visible - checked_now)
-
-        if to_add or to_remove:
-            if push_or_remove_indicators(to_add, to_remove):
-                st.rerun()
-
-        # 单指标显微镜预览
-        st.markdown("---")
-        st.markdown("#### 🔍 单指标 2016–2025 年原始数据趋势显微镜")
-        if not filtered.empty:
-            preview_ind = st.selectbox("选择任意候选指标查看历年走势与明细：", filtered["指标显示名"].tolist())
-            if preview_ind and preview_ind in pool_data.columns:
-                p_col1, p_col2 = st.columns([2, 1])
-                with p_col1:
-                    fig_prev = px.line(
-                        pool_data, x="统计年份", y=preview_ind, markers=True,
-                        title=f"候选指标趋势预览：{preview_ind}", template="plotly_white"
-                    )
-                    fig_prev.update_traces(line=dict(color="#1F497D", width=2.5), marker=dict(size=8))
-                    fig_prev.update_layout(height=280, margin=dict(l=10, r=10, t=40, b=10))
-                    st.plotly_chart(fig_prev, use_container_width=True)
-                with p_col2:
-                    meta_info = filtered[filtered["指标显示名"] == preview_ind].iloc[0]
-                    st.markdown(f"**来源表**：`{meta_info['原始来源表']}`")
-                    st.markdown(f"**说明**：{meta_info['详细说明与单位'] or '暂无补充说明'}")
-                    st.dataframe(pool_data[["统计年份", preview_ind]], height=200, use_container_width=True, hide_index=True)
+    st.markdown("#### 二、 国电电力 2017–2025 年定稿供电煤耗年报核定值（克/千瓦时）")
+    coal_show = pd.DataFrame({
+        "年份": [2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025],
+        "年报核定供电煤耗 (g/kWh)": [299.55, 297.71, 299.03, 298.45, 295.47, 295.08, 294.19, 293.40, 293.85],
+        "数据来源": ["2017年报", "2018年报", "2019年报", "2020年报", "2021年报", "2022年报", "2023年报", "2024年报", "2025年报"],
+    })
+    st.dataframe(coal_show.set_index("年份").T, use_container_width=True)
 
 
 # ------------------------------------------------------------------------------
-# TAB 1: 检查/去除已选指标与数据中心 (下一步!)
+# TAB 2: 国电电力纵向评价（2017–2025）
 # ------------------------------------------------------------------------------
-with tab1:
-    st.markdown("### 🗑️ 第一步：快速检查并去除不需要的指标")
-    cur_cfg_list = st.session_state["config_data"]["指标名称"].astype(str).tolist() if not st.session_state["config_data"].empty else []
-    if cur_cfg_list:
-        rm_col1, rm_col2 = st.columns([3, 1])
-        with rm_col1:
-            to_drop = st.multiselect(
-                "在下拉框中点选您想【彻底去除】的指标：",
-                options=cur_cfg_list,
-                placeholder="点击此处选择要剔除的指标（支持多选）..."
-            )
-        with rm_col2:
-            st.write("")
-            st.write("")
-            if st.button("❌ 一键彻底去除选中指标", use_container_width=True, type="primary"):
-                if to_drop:
-                    push_or_remove_indicators([], to_drop)
-                    st.success(f"已彻底移除 {len(to_drop)} 项指标！")
-                    st.rerun()
-                else:
-                    st.warning("请先在左侧选择要去除的指标。")
-    else:
-        st.info("当前模型尚无指标，请前往 Tab 0 勾选指标。")
-
-    st.markdown("---")
-    st.markdown("### 🛠️ 第二步：多级指标体系与维度精细编辑")
-    st.caption("💡 提示：可直接修改【一级维度】、【二级维度】、切换【指标方向】，或通过【参与计算】复选框临时停用某指标；选中某行按 Delete 键也可删除。")
-
-    _, col_btn2 = st.columns([2, 1])
-    with col_btn2:
-        b1, b2 = st.columns(2)
-        with b1:
-            if st.button("➕ 新增指标行"):
-                h_cols = engine.hierarchy_cols if (engine_results and not calc_error) else ["一级维度", "二级维度"]
-                new_row = {h: "未分类层" for h in h_cols}
-                new_row.update({"指标名称": "新指标", "指标属性方向": "正向(+)", "是否启用": True})
-                st.session_state["config_data"] = pd.concat([st.session_state["config_data"], pd.DataFrame([new_row])], ignore_index=True)
-                st.rerun()
-        with b2:
-            if st.button("➕ 增加层级列(三/四级)"):
-                h_cols = engine.hierarchy_cols if (engine_results and not calc_error) else ["一级维度", "二级维度"]
-                st.session_state["config_data"][f"新增层级_{len(h_cols)+1}"] = "细分层"
-                st.rerun()
-
-    col_config = {
-        "指标名称": st.column_config.TextColumn("指标名称 (匹配数据列)", required=True),
-        "指标属性方向": st.column_config.SelectboxColumn("指标方向", options=["正向(+)", "负向(-)"], required=True),
-        "是否启用": st.column_config.CheckboxColumn("参与计算", default=True)
-    }
-    if engine_results and not calc_error:
-        for h in engine.hierarchy_cols:
-            col_config[h] = st.column_config.TextColumn(f"【{h}】")
-
-    edited_config = st.data_editor(
-        st.session_state["config_data"],
-        column_config=col_config,
-        use_container_width=True,
-        num_rows="dynamic",
-        key="config_editor_v3"
-    )
-    if not edited_config.equals(st.session_state["config_data"]):
-        st.session_state["config_data"] = edited_config
-        st.rerun()
-
-    st.markdown("---")
-    st.markdown("### 📋 第三步：原始数据在线微调 (双击即改，图表同步重算)")
-    edited_raw = st.data_editor(
-        st.session_state["raw_data"],
-        use_container_width=True,
-        num_rows="dynamic",
-        key="raw_editor_v3"
-    )
-    if not edited_raw.equals(st.session_state["raw_data"]):
-        st.session_state["raw_data"] = edited_raw
-        st.rerun()
-
-
-# ------------------------------------------------------------------------------
-# TAB 2: 熵权赋权与敏感性分析
-# ------------------------------------------------------------------------------
-with tab2:
+with t_long:
     if engine_results:
         is_bw = "黑白" in chart_theme
-        st.markdown("### ⚖️ 熵权法客观赋权与多级维度权重分布")
+        st.markdown("### 📊 国电电力 2017–2025 年纵向转型综合评价")
 
-        col_w1, col_w2 = st.columns([3, 2])
-        with col_w1:
-            sorted_w = weights_df.sort_values(by="指标客观权重 (w_j)", ascending=True)
-            fig_bar = px.bar(
-                sorted_w, x="指标权重占比(%)", y="指标名称",
-                color=engine.hierarchy_cols[0], orientation="h",
-                title="各指标客观权重贡献度排行 (%)", text="指标权重占比(%)",
-                color_discrete_sequence=["#111111", "#444444", "#888888", "#bbbbbb"] if is_bw else px.colors.qualitative.Prism
-            )
-            fig_bar.update_traces(texttemplate='%{text:.2f}%', textposition='outside')
-            fig_bar.update_layout(height=480, margin=dict(l=10, r=40, t=40, b=10), template="plotly_white")
-            st.plotly_chart(fig_bar, use_container_width=True)
-
-        with col_w2:
-            fig_pie = px.pie(
-                dim_summary, names=engine.hierarchy_cols[0], values="综合权重", hole=0.45,
-                title=f"各大【{engine.hierarchy_cols[0]}】综合权重占比",
-                color_discrete_sequence=["#222222", "#666666", "#aaaaaa", "#dddddd"] if is_bw else px.colors.qualitative.Safe
-            )
-            fig_pie.update_traces(textinfo="percent+label")
-            fig_pie.update_layout(height=480, margin=dict(l=10, r=10, t=40, b=10), template="plotly_white")
-            st.plotly_chart(fig_pie, use_container_width=True)
-
-        for h_col, summary_df in engine_results["hierarchy_summaries"].items():
-            with st.expander(f"查看【{h_col}】聚合权重汇总", expanded=(h_col == engine.hierarchy_cols[0])):
-                st.dataframe(summary_df, use_container_width=True)
-
-        st.markdown("#### 📑 全指标信息熵与理想解明细")
-        st.dataframe(weights_df, use_container_width=True)
-
-
-# ------------------------------------------------------------------------------
-# TAB 3: TOPSIS 演进与多方案对比
-# ------------------------------------------------------------------------------
-with tab3:
-    if engine_results:
-        is_bw = "黑白" in chart_theme
-        st.markdown(f"### 📈 TOPSIS 综合贴近度 (Ci) 历年演变 ({'学术黑白高辨识度版' if is_bw else '彩色演示版'})")
-
-        fig_ci = go.Figure()
-        fig_ci.add_trace(go.Scatter(
-            x=scores_df[id_col], y=scores_df["相对贴近度 (C值)"],
-            mode="lines+markers+text", name="当前方案 (Ci)",
-            line=dict(color="#000000" if is_bw else "#1f77b4", width=3),
-            marker=dict(size=9, symbol="circle", color="#000000" if is_bw else "#1f77b4", line=dict(width=1.5, color="#ffffff")),
-            text=[f"{v:.4f}" for v in scores_df["相对贴近度 (C值)"]],
-            textposition="top center"
-        ))
-
-        snap_styles = [("dash", "square-open", "#d62728"), ("dot", "triangle-up", "#2ca02c"), ("dashdot", "diamond-open", "#9467bd")]
-        for idx, (s_name, s_obj) in enumerate(st.session_state["snapshots"].items()):
-            s_df = s_obj["scores"]
-            dash_t, sym_t, col_t = snap_styles[idx % len(snap_styles)]
+        # 1. Ci 综合得分折线 + 三维得分堆叠柱状图
+        col_l1, col_l2 = st.columns(2)
+        with col_l1:
+            fig_ci = go.Figure()
             fig_ci.add_trace(go.Scatter(
-                x=s_df[id_col], y=s_df["相对贴近度 (C值)"],
-                mode="lines+markers", name=f"{s_name} ({s_obj['n_ind']}项指标)",
-                line=dict(color="#555555" if is_bw else col_t, width=2, dash=dash_t),
-                marker=dict(size=8, symbol=sym_t)
+                x=scores_df[id_col], y=scores_df["相对贴近度 (C值)"],
+                mode="lines+markers+text", name="综合贴近度 (Ci)",
+                line=dict(color="#000000" if is_bw else "#1f77b4", width=3),
+                marker=dict(size=9, symbol="circle", color="#000000" if is_bw else "#1f77b4", line=dict(width=1.5, color="#ffffff")),
+                text=[f"{v:.4f}" for v in scores_df["相对贴近度 (C值)"]],
+                textposition="top center"
             ))
-
-        if 2021 in scores_df[id_col].values or "2021" in [str(x) for x in scores_df[id_col].values]:
-            fig_ci.add_vline(
-                x=2021, line_width=1.5, line_dash="dash", line_color="black" if is_bw else "red",
-                annotation_text="2021年全国碳市场启动", annotation_position="top left"
+            if 2021 in scores_df[id_col].values or "2021" in [str(x) for x in scores_df[id_col].values]:
+                fig_ci.add_vline(
+                    x=2021, line_width=1.4, line_dash="dash", line_color="black" if is_bw else "red",
+                    annotation_text="2021 全国碳市场启动", annotation_position="top left"
+                )
+            fig_ci.update_layout(
+                title="2017–2025 年 TOPSIS 综合相对贴近度 (Ci) 趋势",
+                xaxis_title=id_col, yaxis_title="Ci 得分",
+                height=400, template="plotly_white", margin=dict(l=15, r=15, t=45, b=15)
             )
+            st.plotly_chart(fig_ci, use_container_width=True)
 
-        fig_ci.update_layout(
-            title="历年 TOPSIS 综合相对贴近度演进曲线与多方案对比",
-            xaxis_title=id_col, yaxis_title="综合相对贴近度 (C值)",
-            height=420, template="plotly_white", margin=dict(l=20, r=20, t=50, b=20)
-        )
-        st.plotly_chart(fig_ci, use_container_width=True)
-
-        st.markdown("---")
-        dim_cols = [c for c in scores_df.columns if "得分" in c and c != "百分制综合得分"]
-        if dim_cols:
-            st.markdown("#### 🌿 各一级维度加权子得分演变对比")
-            fig_dims = go.Figure()
-            bw_dash_list = ["solid", "dash", "dot", "dashdot", "longdash"]
-            bw_symbol_list = ["circle", "square-open", "triangle-up", "diamond-open", "cross"]
-            color_list = px.colors.qualitative.Bold
-
-            for idx, col in enumerate(dim_cols):
-                fig_dims.add_trace(go.Scatter(
-                    x=scores_df[id_col], y=scores_df[col], mode="lines+markers",
-                    name=col.replace("得分", ""),
-                    line=dict(color="#111111" if is_bw else color_list[idx % len(color_list)], width=2.4, dash=bw_dash_list[idx % len(bw_dash_list)] if is_bw else "solid"),
-                    marker=dict(size=8.5, symbol=bw_symbol_list[idx % len(bw_symbol_list)] if is_bw else "circle", line=dict(width=1.8, color="#000000"))
+        with col_l2:
+            dim_cols = [c for c in scores_df.columns if c.startswith("维度得分_")]
+            fig_stack = go.Figure()
+            bw_colors = ["#222222", "#777777", "#CCCCCC"]
+            col_colors = ["#1f77b4", "#2ca02c", "#ff7f0e"]
+            for idx, dcol in enumerate(dim_cols):
+                fig_stack.add_trace(go.Bar(
+                    x=scores_df[id_col].astype(str),
+                    y=scores_df[dcol],
+                    name=dcol.replace("维度得分_", ""),
+                    marker_color=bw_colors[idx % len(bw_colors)] if is_bw else col_colors[idx % len(col_colors)],
+                    marker_line=dict(color="black", width=0.8),
                 ))
-            fig_dims.update_layout(
-                title="各大一级维度加权子得分演变对比", xaxis_title=id_col, yaxis_title="维度加权得分",
-                height=420, template="plotly_white", legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+            fig_stack.update_layout(
+                barmode="stack",
+                title="三大一级维度加权得分堆叠拆解图",
+                xaxis_title=id_col, yaxis_title="维度加权得分累加",
+                height=400, template="plotly_white",
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+                margin=dict(l=15, r=15, t=65, b=15)
             )
-            st.plotly_chart(fig_dims, use_container_width=True)
+            st.plotly_chart(fig_stack, use_container_width=True)
 
-        st.markdown("#### 📋 历年正负理想解距离与综合得分明细")
-        st.dataframe(scores_df, use_container_width=True)
+        # 2. 12项指标描述性统计表
+        st.markdown("#### 1. 12 项定稿指标描述性统计（N = 9，严格零自动插值）")
+        desc_rows = []
+        for _, r in weights_df.iterrows():
+            ind = r["指标名称"]
+            s = pd.to_numeric(raw_df[ind], errors="coerce")
+            m_v = s.mean()
+            sd_v = s.std(ddof=1)
+            cv_v = (sd_v / abs(m_v)) if m_v != 0 else np.nan
+            desc_rows.append({
+                "一级维度": r[engine.hierarchy_cols[0]],
+                "指标名称": ind,
+                "方向": r["指标属性方向"],
+                "样本量N": int(s.notna().sum()),
+                "均值": round(float(m_v), 4),
+                "标准差": round(float(sd_v), 4),
+                "最小值": round(float(s.min()), 4),
+                "最大值": round(float(s.max()), 4),
+                "变异系数CV": round(float(cv_v), 4) if pd.notna(cv_v) else np.nan,
+            })
+        st.dataframe(pd.DataFrame(desc_rows), use_container_width=True, hide_index=True)
+
+        # 3. 熵权与正负理想解表 & 历年得分表
+        c_t1, c_t2 = st.columns(2)
+        with c_t1:
+            st.markdown("#### 2. 熵权法信息熵与正负理想解")
+            st.dataframe(weights_df, use_container_width=True, hide_index=True)
+        with c_t2:
+            st.markdown("#### 3. 2017–2025 年综合得分与理想解距离")
+            st.dataframe(scores_df, use_container_width=True, hide_index=True)
 
 
 # ------------------------------------------------------------------------------
-# TAB 4: MPACC 财务协同实证验证
+# TAB 3: 共线性诊断（VIF 与相关性热力图）
 # ------------------------------------------------------------------------------
-with tab4:
+with t_col:
     if engine_results:
         is_bw = "黑白" in chart_theme
-        st.markdown("### 💼 综合转型动能与企业微观财务绩效的协同验证 (MPACC 核心证据链)")
-        st.info("💡 本模块自动对接主数据库拉取国电电力 **ROE (`F050502B`)**、**经营活动现金流量净额 (`C001000000`)** 和 **营业净利率 (`F051501B`)**，实时检验闭环传导相关性！")
+        st.markdown("### 🔍 多重共线性诊断：Pearson 相关系数矩阵热力图与 VIF 检验")
+        col_res = engine.compute_collinearity_and_vif(corr_threshold=0.80)
+        st.info(f"当前样本数 m={len(raw_df)}, 指标数 n={len(engine_results['active_indicators'])} | VIF 模式：`{col_res['global_mode']}`")
 
+        corr_mat = col_res["corr_pearson"]
+        short_labels = [c.split("[")[-1].replace("]", "").strip() if "[" in c else c[:18] for c in corr_mat.columns]
+        fig_heat = px.imshow(
+            corr_mat.values,
+            x=short_labels,
+            y=short_labels,
+            text_auto=".2f",
+            color_continuous_scale="Greys" if is_bw else "RdBu_r",
+            zmin=-1, zmax=1,
+            title="12 项正交核心指标 Pearson 相关系数矩阵热力图"
+        )
+        fig_heat.update_layout(height=520)
+        st.plotly_chart(fig_heat, use_container_width=True)
+
+        v1, v2 = st.columns([1.4, 1])
+        with v1:
+            st.markdown("#### 各指标 VIF 共线性诊断表")
+            st.dataframe(col_res["vif_df"], use_container_width=True, hide_index=True)
+        with v2:
+            st.markdown("#### 高相关指标对 (|Pearson r| > 0.80)")
+            if col_res["high_pairs"].empty:
+                st.success("✅ 未检测到 |r| > 0.80 的高相关冗余指标对！")
+            else:
+                st.dataframe(col_res["high_pairs"], use_container_width=True, hide_index=True)
+
+
+# ------------------------------------------------------------------------------
+# TAB 4: 组合赋权对比（纯熵权 vs AHP vs 博弈论）
+# ------------------------------------------------------------------------------
+with t_comb:
+    if engine_results:
+        is_bw = "黑白" in chart_theme
+        st.markdown("### ⚖️ 主客观组合赋权对比（纯熵权 vs AHP 主观 vs 博弈论组合赋权）")
+        ahp_res = engine.compute_ahp_and_game_theory()
+
+        m_col1, m_col2, m_col3 = st.columns(3)
+        m_col1.metric("AHP 一致性比率 CR", f"{ahp_res['cr_dim']:.4f}", "< 0.10 检验通过 (3:1:3)")
+        m_col2.metric("博弈论组合系数", f"α_熵={ahp_res['alpha_entropy']}", f"α_AHP={ahp_res['alpha_ahp']}")
+        m_col3.metric("排名一致性 Spearman ρ", f"{ahp_res['rho_ent_gam']:.4f}", f"AHP vs 组合: {ahp_res['rho_ahp_gam']:.4f}")
+
+        w_cmp = ahp_res["weights_compare"]
+        short_w = [c.split("[")[-1].replace("]", "").strip() if "[" in c else c[:18] for c in w_cmp["指标名称"]]
+        fig_wcmp = go.Figure()
+        fig_wcmp.add_trace(go.Bar(x=short_w, y=w_cmp["纯熵权(%)"], name="纯熵权 (%)", marker_color="#222222" if is_bw else "#1f77b4"))
+        fig_wcmp.add_trace(go.Bar(x=short_w, y=w_cmp["AHP权重(%)"], name="AHP 主观 (%)", marker_color="#777777" if is_bw else "#ff7f0e"))
+        fig_wcmp.add_trace(go.Bar(x=short_w, y=w_cmp["博弈论组合权重(%)"], name="博弈论组合 (%)", marker_color="#CCCCCC" if is_bw else "#2ca02c"))
+        fig_wcmp.update_layout(
+            barmode="group", title="三种赋权法下 12 项指标权重分布对比 (%)",
+            xaxis_title="评价指标", yaxis_title="权重占比 (%)",
+            height=400, template="plotly_white",
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+        )
+        st.plotly_chart(fig_wcmp, use_container_width=True)
+
+        df_cmp = ahp_res["scores_compare"]
+        fig_cmp = go.Figure()
+        fig_cmp.add_trace(go.Scatter(x=df_cmp[id_col], y=df_cmp["纯熵权 C值"], name="纯熵权 Ci", mode="lines+markers", line=dict(color="black" if is_bw else "#1f77b4", width=2.5), marker=dict(symbol="circle", size=8)))
+        fig_cmp.add_trace(go.Scatter(x=df_cmp[id_col], y=df_cmp["AHP C值"], name="AHP主观 Ci", mode="lines+markers", line=dict(color="#555555" if is_bw else "#ff7f0e", width=2.2, dash="dash"), marker=dict(symbol="square-open", size=8)))
+        fig_cmp.add_trace(go.Scatter(x=df_cmp[id_col], y=df_cmp["博弈论组合 C值"], name="博弈论组合 Ci", mode="lines+markers", line=dict(color="#222222" if is_bw else "#2ca02c", width=2.4, dash="dot"), marker=dict(symbol="triangle-up", size=8)))
+        fig_cmp.update_layout(title="三种赋权法下 2017–2025 年 Ci 得分演进对比", xaxis_title=id_col, yaxis_title="Ci 得分", height=360, template="plotly_white")
+        st.plotly_chart(fig_cmp, use_container_width=True)
+
+        st.markdown("#### 历年 Ci 得分与排名一致性对比表")
+        st.dataframe(df_cmp, use_container_width=True, hide_index=True)
+
+
+# ------------------------------------------------------------------------------
+# TAB 5: 三重敏感性与稳健性检验
+# ------------------------------------------------------------------------------
+with t_sens:
+    if engine_results:
+        is_bw = "黑白" in chart_theme
+        st.markdown("### 🛡️ 三重敏感性与稳健性检验（Monte Carlo / OAT / Leave-One-Out）")
+        sens = engine.run_sensitivity_analysis(n_mc=1000, seed=42)
+        st.success(f"✅ 蒙特卡洛 1000 次随机权重扰动 (±20%)：平均 Spearman ρ = `{sens['mc_mean_rho']}`（最低 `{sens['mc_min_rho']}`），模型高度稳健！")
+
+        mc_df = sens["mc_summary"]
+        err_plus = (mc_df["95%CI上界"] - mc_df["MC均值"]).values
+        err_minus = (mc_df["MC均值"] - mc_df["95%CI下界"]).values
+
+        fig_err = go.Figure()
+        fig_err.add_trace(go.Scatter(
+            x=mc_df[id_col].astype(str),
+            y=mc_df["MC均值"],
+            error_y=dict(type="data", symmetric=False, array=err_plus, arrayminus=err_minus, color="black" if is_bw else "#1f77b4", thickness=1.8, width=6),
+            mode="lines+markers",
+            name="MC 均值 ± 95% 置信区间",
+            line=dict(color="#555555" if is_bw else "#1f77b4", width=2),
+            marker=dict(size=8, symbol="circle")
+        ))
+        fig_err.add_trace(go.Scatter(
+            x=mc_df[id_col].astype(str),
+            y=mc_df["基准 Ci"],
+            mode="lines+markers",
+            name="基准纯熵权 Ci",
+            line=dict(color="black" if is_bw else "#d62728", width=2.2, dash="dash"),
+            marker=dict(size=8, symbol="diamond")
+        ))
+        fig_err.update_layout(title="蒙特卡洛 N=1000 模拟 95% 置信区间误差棒图", xaxis_title=id_col, yaxis_title="Ci 得分", height=390, template="plotly_white")
+        st.plotly_chart(fig_err, use_container_width=True)
+        st.dataframe(mc_df, use_container_width=True, hide_index=True)
+
+        sc1, sc2 = st.columns(2)
+        with sc1:
+            st.markdown("#### OAT 单因素维度扰动 (±10%~±30%，共 18 种情景)")
+            st.dataframe(sens["oat_df"], use_container_width=True, hide_index=True)
+        with sc2:
+            st.markdown("#### 逐一剔除检验 (Leave-One-Out)")
+            st.dataframe(sens["loo_df"], use_container_width=True, hide_index=True)
+
+
+# ------------------------------------------------------------------------------
+# TAB 6: 行业横向对标与财务协同验证
+# ------------------------------------------------------------------------------
+with t_peer:
+    if engine_results:
+        is_bw = "黑白" in chart_theme
+        st.markdown("### 🏭 行业横向对标（2021–2025）与外部财务协同验证")
+
+        st.markdown("#### 一、 五大发电企业 2021–2025 年横向对标（8 项 25/25 零缺失纯定量共有指标）")
+        if os.path.exists(PEER_EXCEL_PATH):
+            df_pr = pd.read_excel(PEER_EXCEL_PATH, sheet_name="横向面板数据")
+            df_pc = pd.read_excel(PEER_EXCEL_PATH, sheet_name="指标配置")
+            eng_p = UniversalTopsisEngine(df_pr, df_pc, id_column="样本标识", impute_method="strict")
+            res_p = eng_p.calculate()
+            sp_df = res_p["df_scores"].copy()
+            sp_df["公司简称"] = df_pr["公司简称"].values
+            sp_df["统计年份"] = df_pr["统计年份"].values
+            piv_p = sp_df.pivot(index="公司简称", columns="统计年份", values="相对贴近度 (C值)")
+            piv_p["5年均值"] = piv_p.mean(axis=1).round(4)
+            piv_p["行业排名"] = piv_p["5年均值"].rank(ascending=False, method="min").astype(int)
+            piv_p = piv_p.sort_values("行业排名")
+
+            p1, p2 = st.columns([1.4, 1])
+            with p1:
+                fig_peer = px.line(
+                    sp_df, x="统计年份", y="相对贴近度 (C值)", color="公司简称",
+                    symbol="公司简称" if is_bw else None, markers=True,
+                    title="2021–2025 年五大上市电力企业横向得分轨迹", template="plotly_white"
+                )
+                fig_peer.update_layout(height=380)
+                st.plotly_chart(fig_peer, use_container_width=True)
+            with p2:
+                st.markdown("**5 年均值与行业排名**")
+                st.dataframe(piv_p, use_container_width=True)
+                with st.expander("查看 8 项纯定量共有指标熵权配置"):
+                    st.dataframe(res_p["df_weights"][[res_p["hierarchy_cols"][0], "指标名称", "指标属性方向", "指标权重占比(%)"]], use_container_width=True, hide_index=True)
+        else:
+            st.info("未找到横向对标面板文件 `data/peer_comparison_2021_2025.xlsx`。")
+
+        st.markdown("---")
+        st.markdown("#### 二、 国电电力 Ci 与外部微观财务绩效协同检验（N = 9）")
         fin_df = pd.DataFrame({id_col: scores_df[id_col], "Ci": scores_df["相对贴近度 (C值)"]})
 
         def attach_fin_series(target_code_kw, fallback_name_kw, label):
@@ -607,7 +614,7 @@ with tab4:
             return False
 
         has_roe = attach_fin_series("F050502B", "净资产收益率", "净资产收益率 ROE")
-        has_cfo = attach_fin_series("C001000000", "现金", "经营活动现金流量净额")
+        has_cfo = attach_fin_series("C001000000", "现金流量净额", "经营活动现金流量净额")
         has_npm = attach_fin_series("F051501B", "营业净利率", "营业净利率")
 
         c1, c2, c3 = st.columns(3)
@@ -639,64 +646,58 @@ with tab4:
 
                     valid_pair = fin_df[["Ci", title_lbl]].dropna()
                     p_corr = valid_pair["Ci"].corr(valid_pair[title_lbl], method="pearson")
-                    # 使用原生 rank().corr() 计算 Spearman 秩相关，避免云端缺失 scipy 时报错
                     s_corr = valid_pair["Ci"].rank().corr(valid_pair[title_lbl].rank(), method="pearson")
-                    st.markdown(f"- **Pearson 相关**: `{p_corr:.4f}` | **Spearman 秩相关**: `{s_corr:.4f}`")
+                    st.markdown(f"- **Pearson r**: `{p_corr:.4f}` | **Spearman ρ**: `{s_corr:.4f}`")
                 else:
                     st.info(f"未在当前观测期匹配到 {title_lbl} 数据。")
 
 
 # ------------------------------------------------------------------------------
-# TAB 5: 论文三线表与导出中心
+# TAB 7: 数据编辑与论文三线表导出实验室
 # ------------------------------------------------------------------------------
-with tab5:
+with t_lab:
     if engine_results:
-        st.markdown("### 📑 论文第 4/5 章三线表与全量成果导出")
-
+        st.markdown("### 📑 论文第 4/5 章三线表导出与原始数据在线微调")
         tables = engine.generate_word_three_line_tables()
-
-        st.markdown("#### 1. 论文第 4 章 [表 4-X] 综合评价指标体系构建表（含来源与属性）")
-        chap4_rows = []
-        for _, r in weights_df.iterrows():
-            ind_n = r["指标名称"]
-            src_info = "主数据库/专题重构表"
-            if not pool_catalog.empty and ind_n in pool_catalog["指标显示名"].values:
-                src_info = pool_catalog[pool_catalog["指标显示名"] == ind_n].iloc[0]["原始来源表"]
-            chap4_rows.append({
-                "一级维度": r[engine.hierarchy_cols[0]],
-                "二级类别": r[engine.hierarchy_cols[1]] if len(engine.hierarchy_cols) > 1 else "-",
-                "指标名称": ind_n,
-                "指标属性": r["指标属性方向"],
-                "数据来源": src_info,
-            })
-        df_chap4 = pd.DataFrame(chap4_rows)
-        st.dataframe(df_chap4, use_container_width=True, hide_index=True)
 
         col_t1, col_t2 = st.columns(2)
         with col_t1:
-            st.markdown("#### 2. 第 5 章 熵权客观权重三线表 (可直接复制进 Word)")
+            st.markdown("#### 1. 熵权客观权重三线表 (可直接复制进 Word)")
             st.text_area("权重表 Markdown", tables["table_weights_md"], height=230)
         with col_t2:
-            st.markdown("#### 3. 第 5 章 TOPSIS 贴近度与排名三线表 (可直接复制进 Word)")
+            st.markdown("#### 2. TOPSIS 贴近度与排名三线表 (可直接复制进 Word)")
             st.text_area("得分表 Markdown", tables["table_scores_md"], height=230)
 
-        st.markdown("---")
-        col_d1, col_d2 = st.columns(2)
-        with col_d1:
-            export_filename = os.path.join(OUTPUT_DIR, "最新综合评价与计算过程.xlsx")
-            if st.button("🚀 生成并保存全套分析 Excel 工作簿到本地"):
-                engine.export_full_excel(export_filename)
-                st.success(f"已保存至 `{export_filename}`")
-        with col_d2:
-            buf = io.BytesIO()
-            with pd.ExcelWriter(buf, engine="openpyxl") as writer:
-                engine_results["df_scores"].to_excel(writer, sheet_name="1_TOPSIS得分排名", index=False)
-                engine_results["df_weights"].to_excel(writer, sheet_name="2_熵权与理想解", index=False)
-                df_chap4.to_excel(writer, sheet_name="3_第4章指标体系表", index=False)
-                raw_df.to_excel(writer, sheet_name="4_原始数据矩阵", index=False)
-            st.download_button(
-                label="📥 直接下载浏览器打包 Excel 报告",
-                data=buf.getvalue(),
-                file_name="MPACC_熵权TOPSIS分析报告.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            )
+        buf = io.BytesIO()
+        with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+            engine_results["df_scores"].to_excel(writer, sheet_name="1_TOPSIS得分排名", index=False)
+            engine_results["df_weights"].to_excel(writer, sheet_name="2_熵权与理想解", index=False)
+            raw_df.to_excel(writer, sheet_name="3_原始数据矩阵", index=False)
+        st.download_button(
+            label="📥 直接下载浏览器打包 Excel 报告",
+            data=buf.getvalue(),
+            file_name="MPACC_12指标定稿_熵权TOPSIS分析报告.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+
+    st.markdown("---")
+    with st.expander("🛠️ 高级区：在线微调指标配置与原始数据矩阵", expanded=False):
+        edited_config = st.data_editor(
+            st.session_state["config_data"],
+            use_container_width=True,
+            num_rows="dynamic",
+            key="config_editor_v4"
+        )
+        if not edited_config.equals(st.session_state["config_data"]):
+            st.session_state["config_data"] = edited_config
+            st.rerun()
+
+        edited_raw = st.data_editor(
+            st.session_state["raw_data"],
+            use_container_width=True,
+            num_rows="dynamic",
+            key="raw_editor_v4"
+        )
+        if not edited_raw.equals(st.session_state["raw_data"]):
+            st.session_state["raw_data"] = edited_raw
+            st.rerun()

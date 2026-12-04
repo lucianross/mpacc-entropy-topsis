@@ -215,15 +215,7 @@ class UniversalTopsisEngine:
         n = len(active_indicators)
         id_series = self.raw_data[self.id_column].values
 
-        X_df = self.raw_data[active_indicators].apply(pd.to_numeric, errors="coerce")
-        if X_df.isna().any().any():
-            if self.impute_method == "linear":
-                X_df = X_df.interpolate(method="linear", limit_direction="both").bfill().ffill()
-            elif self.impute_method == "mean":
-                X_df = X_df.fillna(X_df.mean())
-            else:
-                X_df = X_df.fillna(0.0)
-            X_df = X_df.fillna(0.0)
+        X_df = self._get_imputed_matrix(active_indicators)
         X = X_df.values.astype(float)
 
         # 1. 极差标准化矩阵 X_norm
@@ -452,3 +444,327 @@ class UniversalTopsisEngine:
                 cell.alignment = align_center
 
         wb.save(output_path)
+
+    # ==========================================================================
+    # 高级学术扩展模块：共线性诊断、AHP+博弈论组合赋权、三重敏感性分析
+    # ==========================================================================
+    def _get_imputed_matrix(self, indicators: List[str]) -> pd.DataFrame:
+        """提取原始数据矩阵；若为 strict 模式且含 NaN 则直接报错，严禁静默插值"""
+        X_df = self.raw_data[indicators].apply(pd.to_numeric, errors="coerce")
+        if X_df.isna().any().any():
+            if self.impute_method == "strict":
+                na_cols = X_df.columns[X_df.isna().any()].tolist()
+                raise ValueError(f"严格零插值模式拦截：以下指标存在原始空缺值 (NaN)，请人工核定后填报：{na_cols}")
+            elif self.impute_method == "linear":
+                X_df = X_df.interpolate(method="linear", limit_direction="both").bfill().ffill()
+            elif self.impute_method == "mean":
+                X_df = X_df.fillna(X_df.mean())
+            else:
+                X_df = X_df.fillna(0.0)
+            X_df = X_df.fillna(0.0)
+        return X_df
+
+    def compute_collinearity_and_vif(self, corr_threshold: float = 0.85) -> Dict[str, Any]:
+        """计算 Pearson 相关矩阵、高相关对以及各指标 VIF (自动处理 m <= n 时的自由度)"""
+        if not self.results:
+            self.calculate()
+        inds = self.results["active_indicators"]
+        df_w = self.results["df_weights"]
+        dim_col = self.hierarchy_cols[0]
+
+        X_df = self._get_imputed_matrix(inds)
+        corr_p = X_df.corr(method="pearson")
+        corr_s = X_df.rank().corr(method="pearson")
+
+        high_pairs = []
+        for i in range(len(inds)):
+            for j in range(i + 1, len(inds)):
+                r_val = float(corr_p.iloc[i, j])
+                if abs(r_val) > corr_threshold:
+                    high_pairs.append({
+                        "指标A": inds[i],
+                        "指标B": inds[j],
+                        "Pearson r": round(r_val, 4),
+                        "Spearman rho": round(float(corr_s.iloc[i, j]), 4),
+                    })
+
+        m, n = X_df.shape
+        X_std = (X_df - X_df.mean()) / X_df.std(ddof=0).replace(0, 1.0)
+
+        # 计算维度内精确 OLS VIF（当样本量 m > 维度内指标数时满秩）
+        dim_vif_map = {}
+        for _, grp in df_w.groupby(dim_col):
+            d_inds = grp["指标名称"].tolist()
+            if len(d_inds) <= 1 or m <= len(d_inds):
+                for ind in d_inds:
+                    dim_vif_map[ind] = 1.0 if len(d_inds) == 1 else np.inf
+                continue
+            Xd = X_std[d_inds].values
+            for k, ind in enumerate(d_inds):
+                y = Xd[:, k]
+                Xo = np.column_stack([np.ones(m), np.delete(Xd, k, axis=1)])
+                beta, _, _, _ = np.linalg.lstsq(Xo, y, rcond=None)
+                ss_res = np.sum((y - Xo @ beta) ** 2)
+                ss_tot = np.sum((y - np.mean(y)) ** 2)
+                r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+                dim_vif_map[ind] = round(1.0 / (1.0 - r2), 2) if r2 < 0.999999 else np.inf
+
+        # 计算全局 VIF（若 m > n 用精确 OLS；若 m <= n 则用无截距/岭正则化相关矩阵求逆给出参考 VIF）
+        global_vif_map = {}
+        global_mode = "精确OLS" if m > n else "自由度受限(m<=n, 维度内精确VIF + 全局Ridge参考)"
+        if m > n:
+            Xv = X_std.values
+            for k, ind in enumerate(inds):
+                y = Xv[:, k]
+                Xo = np.column_stack([np.ones(m), np.delete(Xv, k, axis=1)])
+                beta, _, _, _ = np.linalg.lstsq(Xo, y, rcond=None)
+                ss_res = np.sum((y - Xo @ beta) ** 2)
+                ss_tot = np.sum((y - np.mean(y)) ** 2)
+                r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+                global_vif_map[ind] = round(1.0 / (1.0 - r2), 2) if r2 < 0.999999 else np.inf
+        else:
+            # 全局相关阵加微小岭扰动 (lambda=0.05) 避免秩亏奇异，同时给出各指标对其他全部指标的共线参考强度
+            R = corr_p.values
+            R_reg_inv = np.linalg.inv(R + 0.05 * np.eye(n))
+            for k, ind in enumerate(inds):
+                global_vif_map[ind] = round(float(R_reg_inv[k, k]), 2)
+
+        vif_rows = []
+        for _, r in df_w.iterrows():
+            ind = r["指标名称"]
+            vif_rows.append({
+                "所属维度": r[dim_col],
+                "指标名称": ind,
+                "维度内VIF": dim_vif_map.get(ind, np.nan),
+                "全局VIF(参考)": global_vif_map.get(ind, np.nan),
+            })
+
+        return {
+            "corr_pearson": corr_p,
+            "corr_spearman": corr_s,
+            "high_pairs": pd.DataFrame(high_pairs),
+            "vif_df": pd.DataFrame(vif_rows),
+            "global_mode": global_mode,
+        }
+
+    def calculate_topsis_with_weights(self, weights: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """给定任意权重向量 w，快速求解 TOPSIS 相对贴近度 Ci 及排名"""
+        if not self.results:
+            self.calculate()
+        inds = self.results["active_indicators"]
+        X_norm = self.results["df_norm"][inds].values.astype(float)
+        w = np.asarray(weights, dtype=float)
+        w = w / np.sum(w)
+
+        Z = X_norm * w
+        Z_plus = np.max(Z, axis=0)
+        Z_minus = np.min(Z, axis=0)
+        D_plus = np.sqrt(np.sum((Z - Z_plus) ** 2, axis=1))
+        D_minus = np.sqrt(np.sum((Z - Z_minus) ** 2, axis=1))
+        denom = D_plus + D_minus
+        denom[denom == 0] = 1e-12
+        C = D_minus / denom
+        ranks = pd.Series(C).rank(ascending=False, method="min").astype(int).values
+        return np.round(C, 4), ranks
+
+    @staticmethod
+    def solve_ahp_matrix(matrix: np.ndarray) -> Tuple[np.ndarray, float]:
+        """求解 AHP 判断矩阵权重与一致性比率 CR"""
+        RI_TABLE = {1: 0.0, 2: 0.0, 3: 0.58, 4: 0.90, 5: 1.12, 6: 1.24, 7: 1.32, 8: 1.41, 9: 1.45, 10: 1.49}
+        n = matrix.shape[0]
+        if n <= 1:
+            return np.array([1.0]), 0.0
+        eigvals, eigvecs = np.linalg.eig(matrix)
+        max_idx = int(np.argmax(np.real(eigvals)))
+        lambda_max = float(np.real(eigvals[max_idx]))
+        w = np.real(eigvecs[:, max_idx])
+        w = np.abs(w) / np.sum(np.abs(w))
+        if n <= 2:
+            return w, 0.0
+        ci = (lambda_max - n) / (n - 1)
+        ri = RI_TABLE.get(n, 1.49)
+        cr = ci / ri if ri > 0 else 0.0
+        return w, float(cr)
+
+    def compute_ahp_and_game_theory(
+        self,
+        dim_matrix: Optional[np.ndarray] = None,
+        sub_matrices: Optional[Dict[str, np.ndarray]] = None,
+    ) -> Dict[str, Any]:
+        """
+        执行 AHP 主观赋权 + 博弈论组合赋权 + 三种赋权方法 TOPSIS 结果对比
+        """
+        if not self.results:
+            self.calculate()
+        df_w = self.results["df_weights"]
+        inds = self.results["active_indicators"]
+        dim_col = self.hierarchy_cols[0]
+        dims = self.results["dim_summary"][dim_col].tolist()
+        w_entropy = df_w["指标客观权重 (w_j)"].values.astype(float)
+        w_entropy = w_entropy / np.sum(w_entropy)
+
+        # 若未显式传入一级维度矩阵，构建默认专家判断矩阵 (新质与绿色同等重要，显著高于传统)
+        if dim_matrix is None:
+            k_d = len(dims)
+            dim_matrix = np.ones((k_d, k_d), dtype=float)
+            if k_d == 3:
+                # 假设顺序为 维度一、维度二(传统)、维度三(绿色) -> 维度一/三比维度二重要 3 倍
+                # 先按名称判定
+                is_trad = ["传统" in d for d in dims]
+                for i in range(k_d):
+                    for j in range(k_d):
+                        if is_trad[i] == is_trad[j]:
+                            dim_matrix[i, j] = 1.0
+                        elif not is_trad[i] and is_trad[j]:
+                            dim_matrix[i, j] = 3.0
+                        else:
+                            dim_matrix[i, j] = 1.0 / 3.0
+
+        w_dim_ahp, cr_dim = self.solve_ahp_matrix(dim_matrix)
+
+        # 各维度内部指标权重（默认均等或基于用户传入矩阵）
+        w_ahp = np.zeros(len(inds), dtype=float)
+        sub_crs = {}
+        for d_idx, d_name in enumerate(dims):
+            mask = (df_w[dim_col] == d_name).values
+            cnt = int(np.sum(mask))
+            if sub_matrices and d_name in sub_matrices:
+                w_sub, cr_s = self.solve_ahp_matrix(sub_matrices[d_name])
+            else:
+                w_sub, cr_s = np.full(cnt, 1.0 / cnt), 0.0
+            w_ahp[mask] = w_dim_ahp[d_idx] * w_sub
+            sub_crs[d_name] = round(cr_s, 4)
+
+        w_ahp = w_ahp / np.sum(w_ahp)
+
+        # 博弈论组合赋权求解：A * alpha = b
+        W_mat = np.vstack([w_entropy, w_ahp])  # 2 x n
+        A = W_mat @ W_mat.T
+        b = np.array([np.dot(w_entropy, w_entropy), np.dot(w_ahp, w_ahp)])
+        alpha_raw = np.linalg.solve(A, b)
+        alpha_star = np.abs(alpha_raw) / np.sum(np.abs(alpha_raw))
+        w_game = alpha_star[0] * w_entropy + alpha_star[1] * w_ahp
+        w_game = w_game / np.sum(w_game)
+
+        # 分别运行 TOPSIS
+        c_ent, r_ent = self.calculate_topsis_with_weights(w_entropy)
+        c_ahp, r_ahp = self.calculate_topsis_with_weights(w_ahp)
+        c_gam, r_gam = self.calculate_topsis_with_weights(w_game)
+
+        id_series = self.results["df_scores"][self.id_column].values
+        df_compare = pd.DataFrame({
+            self.id_column: id_series,
+            "纯熵权 C值": c_ent,
+            "纯熵权排名": r_ent,
+            "AHP C值": c_ahp,
+            "AHP排名": r_ahp,
+            "博弈论组合 C值": c_gam,
+            "组合赋权排名": r_gam,
+        })
+
+        df_weights_cmp = df_w[[dim_col, "指标名称"]].copy()
+        df_weights_cmp["纯熵权(%)"] = np.round(w_entropy * 100, 2)
+        df_weights_cmp["AHP权重(%)"] = np.round(w_ahp * 100, 2)
+        df_weights_cmp["博弈论组合权重(%)"] = np.round(w_game * 100, 2)
+
+        rho_ent_gam = float(pd.Series(c_ent).rank().corr(pd.Series(c_gam).rank()))
+        rho_ahp_gam = float(pd.Series(c_ahp).rank().corr(pd.Series(c_gam).rank()))
+
+        return {
+            "cr_dim": round(cr_dim, 4),
+            "sub_crs": sub_crs,
+            "alpha_entropy": round(float(alpha_star[0]), 4),
+            "alpha_ahp": round(float(alpha_star[1]), 4),
+            "weights_compare": df_weights_cmp,
+            "scores_compare": df_compare,
+            "rho_ent_gam": round(rho_ent_gam, 4),
+            "rho_ahp_gam": round(rho_ahp_gam, 4),
+        }
+
+    def run_sensitivity_analysis(self, n_mc: int = 1000, seed: int = 42) -> Dict[str, Any]:
+        """
+        执行三重敏感性分析：
+        1. OAT 单因素权重扰动 (±10%, ±20%, ±30%)
+        2. 蒙特卡洛模拟 (N=1000, ±20%随机扰动)
+        3. 逐一剔除检验 (Leave-One-Out)
+        """
+        if not self.results:
+            self.calculate()
+        inds = self.results["active_indicators"]
+        df_w = self.results["df_weights"]
+        dim_col = self.hierarchy_cols[0]
+        dims = self.results["dim_summary"][dim_col].tolist()
+        w_base = df_w["指标客观权重 (w_j)"].values.astype(float)
+        c_base, r_base = self.calculate_topsis_with_weights(w_base)
+        id_series = self.results["df_scores"][self.id_column].values
+
+        # 1. OAT 单因素维度/指标扰动
+        oat_records = []
+        for target in dims:
+            mask = (df_w[dim_col] == target).values
+            for pct in [-0.30, -0.20, -0.10, 0.10, 0.20, 0.30]:
+                w_pert = w_base.copy()
+                w_pert[mask] = w_pert[mask] * (1.0 + pct)
+                w_pert = np.maximum(w_pert, 1e-8)
+                c_p, r_p = self.calculate_topsis_with_weights(w_pert)
+                max_shift = int(np.max(np.abs(r_p - r_base)))
+                rho = float(pd.Series(c_p).rank().corr(pd.Series(c_base).rank()))
+                oat_records.append({
+                    "扰动对象": target,
+                    "扰动幅度": f"{pct*100:+.0f}%",
+                    "最大排名偏移": max_shift,
+                    "Spearman rho": round(rho, 4),
+                })
+
+        # 2. 蒙特卡洛模拟 (N=1000, ±20%随机扰动)
+        rng = np.random.default_rng(seed)
+        mc_c_mat = np.zeros((n_mc, len(id_series)), dtype=float)
+        mc_rhos = []
+        for i in range(n_mc):
+            factors = rng.uniform(0.80, 1.20, size=len(w_base))
+            w_mc = w_base * factors
+            c_mc, _ = self.calculate_topsis_with_weights(w_mc)
+            mc_c_mat[i, :] = c_mc
+            mc_rhos.append(float(pd.Series(c_mc).rank().corr(pd.Series(c_base).rank())))
+
+        mc_summary = pd.DataFrame({
+            self.id_column: id_series,
+            "基准 Ci": c_base,
+            "基准排名": r_base,
+            "MC均值": np.round(np.mean(mc_c_mat, axis=0), 4),
+            "MC标准差": np.round(np.std(mc_c_mat, axis=0, ddof=1), 4),
+            "95%CI下界": np.round(np.percentile(mc_c_mat, 2.5, axis=0), 4),
+            "95%CI上界": np.round(np.percentile(mc_c_mat, 97.5, axis=0), 4),
+        })
+
+        # 3. 逐一剔除检验 (Leave-One-Out)
+        loo_records = []
+        for idx_drop, drop_ind in enumerate(inds):
+            sub_cfg = self.config_df[self.config_df["是否启用"]].copy()
+            sub_cfg.loc[sub_cfg["指标名称"] == drop_ind, "是否启用"] = False
+            sub_eng = UniversalTopsisEngine(
+                data_df=self.raw_data,
+                config_df=sub_cfg,
+                id_column=self.id_column,
+                epsilon=self.epsilon,
+                impute_method=self.impute_method,
+            )
+            sub_res = sub_eng.calculate()
+            c_sub = sub_res["df_scores"]["相对贴近度 (C值)"].values
+            r_sub = sub_res["df_scores"]["综合历史排名"].values
+            max_shift = int(np.max(np.abs(r_sub - r_base)))
+            rho = float(pd.Series(c_sub).rank().corr(pd.Series(c_base).rank()))
+            loo_records.append({
+                "剔除指标": drop_ind,
+                "最大排名偏移": max_shift,
+                "Spearman rho": round(rho, 4),
+            })
+
+        return {
+            "oat_df": pd.DataFrame(oat_records),
+            "mc_summary": mc_summary,
+            "mc_c_mat": mc_c_mat,
+            "mc_mean_rho": round(float(np.mean(mc_rhos)), 4),
+            "mc_min_rho": round(float(np.min(mc_rhos)), 4),
+            "loo_df": pd.DataFrame(loo_records),
+        }
