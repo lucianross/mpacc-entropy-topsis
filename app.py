@@ -382,7 +382,10 @@ with t_long:
             st.plotly_chart(fig_ci, use_container_width=True)
 
         with col_l2:
-            dim_cols = [c for c in scores_df.columns if c.startswith("维度得分_")]
+            dim_names = dim_summary[engine.hierarchy_cols[0]].tolist()
+            dim_cols = [f"{d}得分" for d in dim_names if f"{d}得分" in scores_df.columns]
+            if not dim_cols:
+                dim_cols = [c for c in scores_df.columns if c.endswith("得分") and c != "百分制综合得分"]
             fig_stack = go.Figure()
             bw_colors = ["#222222", "#777777", "#CCCCCC"]
             col_colors = ["#1f77b4", "#2ca02c", "#ff7f0e"]
@@ -390,7 +393,7 @@ with t_long:
                 fig_stack.add_trace(go.Bar(
                     x=scores_df[id_col].astype(str),
                     y=scores_df[dcol],
-                    name=dcol.replace("维度得分_", ""),
+                    name=dcol[:-2] if dcol.endswith("得分") else dcol,
                     marker_color=bw_colors[idx % len(bw_colors)] if is_bw else col_colors[idx % len(col_colors)],
                     marker_line=dict(color="black", width=0.8),
                 ))
