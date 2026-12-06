@@ -104,7 +104,7 @@ def render_tab2_derivation(raw_df, cfg_df, engine, engine_results, id_col: str):
         "指标名称": [_short_cn(c) for c in active_inds],
         "标准化列总和 Σy_ij": [round(float(s), 6) for s in col_sums],
     })
-    st.markdown("**【① 输入数据】** 标准化矩阵 $Y$ 各列总和 $\\sum_{i=1}^{9} y_{ij}$ 与玻尔兹曼常数 $k = 1/\\ln(9) = " + f"{k_const:.6f}$：")
+    st.markdown("**【① 输入数据】** 标准化矩阵 $Y$ 各列总和 $\\sum_{i=1}^{9} y_{ij}$ 与归一化系数 $k = 1/\\ln(9) = " + f"{k_const:.6f}$：")
     st.dataframe(sum_df, use_container_width=True, hide_index=True)
 
     st.markdown("**【② 数学公式】** 约定当 $p_{ij} = 0$ 时 $\\lim_{p \\to 0^+} p \\ln p = 0$：")
@@ -269,7 +269,8 @@ def render_tab4_derivation(engine, engine_results, ahp_res):
     cr_val = abs(ci_val / ri_val) if ri_val > 0 else 0.0
 
     st.markdown("### 1. AHP 层次分析法求解与一致性检验")
-    st.markdown("**【① 输入数据】** 依据波特假说构建一级维度判断矩阵 $A$（按维度顺序 `" + "、".join(dims) + "`）：")
+    st.markdown("**【① 输入数据】** 依据波特假说构建“新质生产力 : 传统生产力 : 绿色减排 = $3:1:3$”的一级维度 $3 \\times 3$ 判断矩阵 $A$（按维度顺序 `" + "、".join(dims) + "`），且当矩阵阶数 $n = 3$ 时，平均随机一致性指标 $RI = 0.58$：")
+    st.latex(r"A = \begin{pmatrix} 1 & 3 & 1 \\ 1/3 & 1 & 1/3 \\ 1 & 3 & 1 \end{pmatrix}")
     st.dataframe(pd.DataFrame(A, index=dims, columns=dims).round(4), use_container_width=True)
 
     st.markdown("**【② 数学公式】** 列归一化算术平均法求特征向量 $W_{\\text{dim}}$、最大特征根 $\\lambda_{\\max}$ 与一致性比率 $CR$：")

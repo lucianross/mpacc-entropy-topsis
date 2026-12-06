@@ -274,6 +274,21 @@ st.markdown(
     unsafe_allow_html=True
 )
 
+_docx_cands = [
+    os.path.join(BASE_DIR, "exports", "论文第4_5章实证推导与图表全集.docx"),
+    os.path.join(BASE_DIR, "论文第4_5章实证推导与图表全集.docx"),
+]
+_docx_path = next((p for p in _docx_cands if os.path.exists(p)), None)
+if _docx_path:
+    with open(_docx_path, "rb") as _f_docx:
+        st.download_button(
+            label="📥 一键导出论文 Word 素材包（含原生可编辑公式 + 全部三线表 + 4张高清图）",
+            data=_f_docx.read(),
+            file_name="论文第4_5章实证推导与图表全集.docx",
+            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            type="primary",
+        )
+
 if calc_error:
     st.warning(f"⚠️ {calc_error}")
 else:
