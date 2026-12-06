@@ -29,6 +29,16 @@ import universal_topsis_engine
 importlib.reload(universal_topsis_engine)
 from universal_topsis_engine import UniversalTopsisEngine
 
+import thesis_derivations
+importlib.reload(thesis_derivations)
+from thesis_derivations import (
+    render_tab2_derivation,
+    render_tab3_derivation,
+    render_tab4_derivation,
+    render_tab5_derivation,
+    render_tab6_derivation,
+)
+
 st.set_page_config(
     page_title="MPACC论文·熵权TOPSIS全库选指标与实证看板",
     page_icon="📊",
@@ -464,41 +474,7 @@ with t_long:
 
         st.divider()
         with st.expander("📖 论文级方法学推导、原始数据与完整计算过程（点击展开）", expanded=False):
-            active_inds = engine_results["active_indicators"]
-            m_obs = len(raw_df)
-            n_ind = len(active_inds)
-            st.markdown(f"#### 第一步：构建原始决策矩阵 $X = (x_{{ij}})_{{{m_obs} \\times {n_ind}}}$")
-            st.markdown(f"设评价期数 $m = {m_obs}$（2017–2025 年），评价指标数 $n = {n_ind}$，记第 $i$ 年第 $j$ 项指标的原始观测值为 $x_{{ij}}$。")
-            st.dataframe(raw_df[[id_col] + active_inds], use_container_width=True, hide_index=True)
-
-            st.markdown("#### 第二步：极差无量纲化处理（Min-Max 标准化与防零平移）")
-            st.markdown("为消除各指标量纲与数量级差异，并避免后续计算信息熵时出现 $\\ln 0$ 无意义情形，引入平移平滑常数 $\\varepsilon = 10^{-4}$：")
-            st.latex(r"y_{ij} = \begin{cases} \dfrac{x_{ij} - \min_i(x_{ij})}{\max_i(x_{ij}) - \min_i(x_{ij})} + \varepsilon, & \text{正向指标 (+)} \\[10pt] \dfrac{\max_i(x_{ij}) - x_{ij}}{\max_i(x_{ij}) - \min_i(x_{ij})} + \varepsilon, & \text{负向指标 (-)} \end{cases}")
-            st.markdown("计算所得标准化矩阵 $Y = (y_{ij})$ 如下（保留 6 位小数）：")
-            st.dataframe(engine_results["df_norm"].round(6), use_container_width=True)
-
-            st.markdown("#### 第三步：熵权法客观赋权计算")
-            st.markdown("依次计算第 $j$ 项指标下第 $i$ 个样本的特征比重 $p_{ij}$、信息熵 $e_j$、信息效用值 $d_j$ 及客观权重 $w_j$：")
-            st.latex(r"p_{ij} = \frac{y_{ij}}{\sum_{i=1}^{m} y_{ij}}, \quad e_j = -\frac{1}{\ln m} \sum_{i=1}^{m} p_{ij} \ln(p_{ij}), \quad d_j = 1 - e_j, \quad w_j = \frac{d_j}{\sum_{j=1}^{n} d_j}")
-            st.dataframe(weights_df[["一级维度", "指标名称", "指标属性方向", "信息熵 (e_j)", "信息效用价值 (d_j)", "指标客观权重 (w_j)", "指标权重占比(%)"]], use_container_width=True, hide_index=True)
-
-            st.markdown("#### 第四步：TOPSIS 加权理想解与相对贴近度计算")
-            st.markdown("构造加权规范化决策矩阵 $Z = (z_{ij}) = (w_j \\cdot y_{ij})$，确定正理想解 $Z^+$ 与负理想解 $Z^-$，并计算各年度至正负理想解的欧氏距离 $D_i^+, D_i^-$ 与相对贴近度 $C_i$：")
-            st.latex(r"z_{ij} = w_j \cdot y_{ij}, \quad Z_j^+ = \max_i(z_{ij}), \quad Z_j^- = \min_i(z_{ij})")
-            st.latex(r"D_i^+ = \sqrt{\sum_{j=1}^{n} (z_{ij} - Z_j^+)^2}, \quad D_i^- = \sqrt{\sum_{j=1}^{n} (z_{ij} - Z_j^-)^2}, \quad C_i = \frac{D_i^-}{D_i^+ + D_i^-}")
-            st.markdown("**加权规范化矩阵 $Z = (z_{ij})$（保留 6 位小数）：**")
-            st.dataframe(engine_results["df_weighted"].round(6), use_container_width=True)
-
-            # 动态取峰值年（优先 2024）进行数值代入验算
-            peak_row = scores_df[scores_df[id_col].astype(str) == "2024"]
-            if peak_row.empty:
-                peak_row = scores_df.sort_values("相对贴近度 (C值)", ascending=False).iloc[[0]]
-            pk_yr = peak_row[id_col].iloc[0]
-            pk_dp = float(peak_row["正理想解欧氏距离 (D+)"].iloc[0])
-            pk_dm = float(peak_row["负理想解欧氏距离 (D-)"].iloc[0])
-            pk_ci = float(peak_row["相对贴近度 (C值)"].iloc[0])
-            st.markdown(f"**以 {pk_yr} 年（综合得分峰值年）为例代入验算：**")
-            st.latex(rf"C_{{{pk_yr}}} = \frac{{D_{{{pk_yr}}}^-}}{{D_{{{pk_yr}}}^+ + D_{{{pk_yr}}}^-}} = \frac{{{pk_dm:.4f}}}{{{pk_dp:.4f} + {pk_dm:.4f}}} = {pk_ci:.4f}")
+            render_tab2_derivation(raw_df, config_df, engine, engine_results, id_col)
 
 
 # ------------------------------------------------------------------------------
@@ -549,18 +525,7 @@ with t_col:
 
         st.divider()
         with st.expander("📖 论文级方法学推导、原始数据与完整计算过程（点击展开）", expanded=False):
-            st.markdown("#### 一、 Pearson 线性相关系数与方差膨胀因子（VIF）公式")
-            st.latex(r"r_{jk} = \frac{\sum_{i=1}^{m}(x_{ij} - \bar{x}_j)(x_{ik} - \bar{x}_k)}{\sqrt{\sum_{i=1}^{m}(x_{ij} - \bar{x}_j)^2} \sqrt{\sum_{i=1}^{m}(x_{ik} - \bar{x}_k)^2}}, \qquad \text{VIF}_j = \frac{1}{1 - R_j^2}")
-            st.markdown("其中 $R_j^2$ 为以第 $j$ 项指标为被解释变量、其余指标为解释变量进行线性回归的可决系数。")
-            st.markdown("""
-#### 二、 自由度边界（$m=9 < n=12$）与双轨 VIF 算法说明
-由于本纵向研究样本期数 $m = 9$ 小于总指标数 $n = 12$，全局多元回归设计矩阵存在秩亏（自由度不足），普通最小二乘（OLS）无法直接求逆。因此本模型采取**双轨检验策略**：
-1. **一级维度内部精确 OLS 检验**：在每个一级维度内部仅含 $4$ 项指标，满足 $4 < m=9$ 的满秩条件，直接运行精确 OLS 回归测算**维度内 VIF**，检验同维度指标间是否存在冗余共线；
-2. **跨维度全局 Ridge 正则化参考检验**：对全局 $12 \\times 12$ 相关矩阵 $R$ 引入微弱岭参数（$R + 0.05 I$）求逆，得到数值稳定的**全局参考 VIF**。
-
-#### 三、 12 × 12 Pearson 相关系数数值矩阵（保留 4 位小数）
-            """)
-            st.dataframe(col_res["corr_pearson"].round(4), use_container_width=True)
+            render_tab3_derivation(raw_df, config_df, engine, engine_results, col_res, id_col)
 
 
 # ------------------------------------------------------------------------------
@@ -609,22 +574,7 @@ with t_comb:
 
         st.divider()
         with st.expander("📖 论文级方法学推导、原始数据与完整计算过程（点击展开）", expanded=False):
-            st.markdown("#### 一、 AHP 层次分析法判断矩阵与一致性检验")
-            st.markdown("依据**波特假说（Porter Hypothesis）**与能源转型技术驱动理论，一级维度构造“新质生产力 : 传统生产力 : 绿色减排 = $3 : 1 : 3$”的 $3 \\times 3$ 专家判断矩阵 $A$（维度内部各指标采用等权分配）：")
-            st.latex(r"A = \begin{pmatrix} 1 & 3 & 1 \\ 1/3 & 1 & 1/3 \\ 1 & 3 & 1 \end{pmatrix}, \qquad A w_{\text{AHP}} = \lambda_{\max} w_{\text{AHP}}")
-            st.latex(r"CI = \frac{\lambda_{\max} - n}{n - 1}, \qquad CR = \frac{CI}{RI}")
-            st.markdown(f"当 $n=3$ 时查表得随机一致性指标 $RI = 0.58$；矩阵 $A$ 各行成严格比例，求得最大特征根 $\\lambda_{{\\max}} = 3.0000$，从而 $CI = 0.0000$、**$CR = {abs(ahp_res['cr_dim']):.4f} < 0.10$**，完全通过一致性检验。")
-
-            st.markdown("#### 二、 博弈论组合赋权（Nash 均衡极小化离差）")
-            st.markdown("设由纯熵权法与 AHP 主观法分别求得基础权重向量 $W_1 = W_{\\text{熵}}$、$W_2 = W_{\\text{AHP}}$，构造线性组合权重向量 $W^* = \\alpha_1 W_1 + \\alpha_2 W_2$。以极小化 $W^*$ 与各基础权重离差的博弈论纳什均衡为目标：")
-            st.latex(r"\min_{\alpha_1, \alpha_2} \sum_{k=1}^{2} \left\| \sum_{l=1}^{2} \alpha_l W_l - W_k \right\|_2 \implies \begin{pmatrix} W_1 \cdot W_1^T & W_1 \cdot W_2^T \\ W_2 \cdot W_1^T & W_2 \cdot W_2^T \end{pmatrix} \begin{pmatrix} \alpha_1 \\ \alpha_2 \end{pmatrix} = \begin{pmatrix} W_1 \cdot W_1^T \\ W_2 \cdot W_2^T \end{pmatrix}")
-            st.markdown("经归一化处理 $\\alpha_k^* = \\frac{|\\alpha_k|}{\\sum_{l=1}^2 |\\alpha_l|}$ 后，实时求解得：")
-            st.latex(rf"\alpha_{{\text{{熵}}}} = {ahp_res['alpha_entropy']:.4f}, \qquad \alpha_{{\text{{AHP}}}} = {ahp_res['alpha_ahp']:.4f}, \qquad W^* = {ahp_res['alpha_entropy']:.4f} W_{{\text{{熵}}}} + {ahp_res['alpha_ahp']:.4f} W_{{\text{{AHP}}}}")
-
-            st.markdown("#### 三、 三种赋权法 12 项指标权重对比明细与 Spearman 秩相关检验")
-            st.latex(r"\rho = 1 - \frac{6 \sum_{i=1}^{m} d_i^2}{m(m^2 - 1)}")
-            st.markdown(f"其中 $d_i$ 为两种赋权方法下第 $i$ 年度的排名位次差。实测纯熵权 vs 博弈论组合 **$\\rho = {ahp_res['rho_ent_gam']:.4f}$**，AHP vs 博弈论组合 **$\\rho = {ahp_res['rho_ahp_gam']:.4f}$**。")
-            st.dataframe(w_cmp, use_container_width=True, hide_index=True)
+            render_tab4_derivation(engine, engine_results, ahp_res)
 
 
 # ------------------------------------------------------------------------------
@@ -673,24 +623,7 @@ with t_sens:
 
         st.divider()
         with st.expander("📖 论文级方法学推导、原始数据与完整计算过程（点击展开）", expanded=False):
-            st.markdown("#### 一、 蒙特卡洛（Monte Carlo, $N=1000$）随机权重扰动流程")
-            st.markdown("在第 $s$ 次模拟（$s = 1, 2, \\dots, 1000$）中，对每个指标的基准熵权 $w_j$ 施加独立同分布的 $\\pm 20\\%$ 均匀随机扰动并重新归一化：")
-            st.latex(r"w_j^{(s)} = w_j \cdot \left(1 + \delta_j^{(s)}\right), \quad \delta_j^{(s)} \sim U(-0.20, 0.20), \qquad \tilde{w}_j^{(s)} = \frac{w_j^{(s)}}{\sum_{k=1}^{n} w_k^{(s)}}")
-            st.markdown("基于重归一化权重 $\\tilde{w}^{(s)}$ 重复计算各年贴近度 $C_i^{(s)}$，取 $1000$ 次模拟序列的 $2.5\\%$ 与 $97.5\\%$ 分位数作为 **95% 置信区间下界与上界**。")
-
-            st.markdown("#### 二、 OAT 单因素维度权重扰动数学逻辑")
-            st.markdown("每次仅选取一个一级维度 $D_k$，将其总权重乘以扰动因子 $(1 + \\Delta)$（$\\Delta \\in \\{\\pm 10\\%, \\pm 20\\%, \\pm 30\\%\\}$，共 $3 \\times 6 = 18$ 种情景），其余两个维度按原有相对比例同幅缩放，确保总权重恒等于 $1$：")
-            st.latex(r"W_{D_k}^{\text{new}} = W_{D_k} \cdot (1 + \Delta), \qquad W_{D_r}^{\text{new}} = W_{D_r} \cdot \frac{1 - W_{D_k}^{\text{new}}}{1 - W_{D_k}} \quad (r \neq k)")
-
-            st.markdown("#### 三、 逐一剔除（Leave-One-Out, LOO）稳健性检验流程")
-            st.markdown("依次剔除第 $k$ 项指标（$k = 1, 2, \\dots, 12$），将其余 $11$ 项指标的基准权重按 $w_j^{(-k)} = w_j / (1 - w_k)$ 重新归一化后代入 TOPSIS 重算排名，检验评价结论是否受单一指标过度主导。")
-            l1, l2 = st.columns(2)
-            with l1:
-                st.markdown("**OAT 全部 18 组情景明细：**")
-                st.dataframe(sens["oat_df"], use_container_width=True, hide_index=True)
-            with l2:
-                st.markdown("**LOO 全部 12 轮剔除明细：**")
-                st.dataframe(sens["loo_df"], use_container_width=True, hide_index=True)
+            render_tab5_derivation(engine, engine_results, sens, id_col)
 
 
 # ------------------------------------------------------------------------------
@@ -702,6 +635,7 @@ with t_peer:
         st.markdown("### 🏭 行业横向对标（2021–2025）与外部财务协同验证")
 
         st.markdown("#### 一、 五大发电企业 2021–2025 年横向对标（8 项 25/25 零缺失纯定量共有指标）")
+        df_pr, df_pc, eng_p, res_p = None, None, None, None
         if os.path.exists(PEER_EXCEL_PATH):
             df_pr = pd.read_excel(PEER_EXCEL_PATH, sheet_name="横向面板数据")
             df_pc = pd.read_excel(PEER_EXCEL_PATH, sheet_name="指标配置")
@@ -789,19 +723,7 @@ with t_peer:
 
         st.divider()
         with st.expander("📖 论文级方法学推导、原始数据与完整计算过程（点击展开）", expanded=False):
-            st.markdown("#### 一、 横向 5 家发电企业（2021–2025 年）指标交集口径与原始矩阵")
-            st.markdown("鉴于部分同业上市公司存在研发费用豁免披露或报告期数据剥离情形，为严守**零缺失、零插值、零定性虚拟变量**铁律，选取国电电力、华能国际、华电国际、龙源电力、大唐发电在 2021–2025 年均 **25/25 完整非空**且方差大于零的 **8 项共有连续定量指标**构建横向可比面板。")
-            if os.path.exists(PEER_EXCEL_PATH):
-                st.markdown("**1. 25 × 8 横向对标原始面板数据（2021–2025 年，共 200 个有效观测值）：**")
-                st.dataframe(df_pr, use_container_width=True, hide_index=True)
-                st.markdown("**2. 横向共有 8 项指标纯熵权与正负理想解明细：**")
-                st.dataframe(res_p["df_weights"][[res_p["hierarchy_cols"][0], "指标名称", "指标属性方向", "信息熵 (e_j)", "信息效用价值 (d_j)", "指标权重占比(%)", "正理想解 (Z+)", "负理想解 (Z-)"]], use_container_width=True, hide_index=True)
-
-            st.markdown("#### 二、 外部财务协同验证原始对照表与双尾 $t$ 检验")
-            st.markdown("为验证综合转型得分 $C_i$ 与企业微观财务绩效的传导一致性，采用双尾 Pearson $t$ 检验评估相关系数 $r$ 的统计显著性：")
-            st.latex(r"t = r \sqrt{\frac{n - 2}{1 - r^2}} \sim t(n - 2)")
-            st.markdown("**国电电力 2017–2025 年综合得分 $C_i$ 与三项财务绩效原始对照表：**")
-            st.dataframe(fin_df, use_container_width=True, hide_index=True)
+            render_tab6_derivation(df_pr, df_pc, eng_p, res_p, fin_df, id_col)
 
 
 # ------------------------------------------------------------------------------
