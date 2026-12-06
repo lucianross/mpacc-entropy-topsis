@@ -3,3 +3,7 @@ __pycache__/
 .DS_Store
 输出成果/
 *.log
+LOCAL_ONLY_*.docx
+*论文*定稿*.docx
+*.docx
+exports/

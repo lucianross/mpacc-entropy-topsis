@@ -8,7 +8,7 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## ☁️ 如何推送到 GitHub 并免费部署到云端（供导师在线访问）
+## ☁️ 如何推送到 GitHub 并免费部署到云端（支持在线交互访问）
 
 1. **在 GitHub 新建仓库**（如 `mpacc-entropy-topsis`）。
 2. **在本文件夹 (`04_熵权TOPSIS工作台与成果`) 打开终端执行推送**：
@@ -23,4 +23,4 @@ streamlit run app.py
 3. **部署到 Streamlit Community Cloud（完全免费）**：
    - 打开 [https://share.streamlit.io/](https://share.streamlit.io/) 并用 GitHub 账号登录；
    - 点击 **New app**，选择仓库 `mpacc-entropy-topsis`，Branch 填 `main`，Main file path 填 `app.py`；
-   - 点击 **Deploy!**，等待约 1~2 分钟即可获得一个公开网址，直接发给导师即可在线交互查看所有指标、权重与图表！
+   - 点击 **Deploy!**，等待约 1~2 分钟即可获得一个公开网址，支持在线交互查看所有指标、权重与图表！

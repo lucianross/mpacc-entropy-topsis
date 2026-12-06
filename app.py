@@ -274,20 +274,24 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-_docx_cands = [
-    os.path.join(BASE_DIR, "exports", "论文第4_5章实证推导与图表全集.docx"),
-    os.path.join(BASE_DIR, "论文第4_5章实证推导与图表全集.docx"),
-]
-_docx_path = next((p for p in _docx_cands if os.path.exists(p)), None)
-if _docx_path:
-    with open(_docx_path, "rb") as _f_docx:
-        st.download_button(
-            label="📥 一键导出论文 Word 素材包（含原生可编辑公式 + 全部三线表 + 4张高清图）",
-            data=_f_docx.read(),
-            file_name="论文第4_5章实证推导与图表全集.docx",
-            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            type="primary",
-        )
+import zipfile
+_pack_xlsx = os.path.join(BASE_DIR, "论文第4_5章终审定稿数据包.xlsx")
+_fig_dir = os.path.join(BASE_DIR, "论文定稿图表输出")
+if os.path.exists(_pack_xlsx):
+    _zbuf = io.BytesIO()
+    with zipfile.ZipFile(_zbuf, "w", zipfile.ZIP_DEFLATED) as _zf:
+        _zf.write(_pack_xlsx, arcname="论文第4_5章终审定稿数据包.xlsx")
+        if os.path.isdir(_fig_dir):
+            for _fn in sorted(os.listdir(_fig_dir)):
+                if _fn.lower().endswith(".png"):
+                    _zf.write(os.path.join(_fig_dir, _fn), arcname=os.path.join("高清图表_300DPI", _fn))
+    st.download_button(
+        label="📥 一键导出计算数据包与 300 DPI 高清图表 (.zip)",
+        data=_zbuf.getvalue(),
+        file_name="Entropy_TOPSIS_计算数据包与高清图表.zip",
+        mime="application/zip",
+        type="primary",
+    )
 
 if calc_error:
     st.warning(f"⚠️ {calc_error}")
