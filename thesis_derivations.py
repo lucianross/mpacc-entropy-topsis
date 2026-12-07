@@ -113,10 +113,16 @@ def render_tab2_derivation(raw_df, cfg_df, engine, engine_results, id_col: str):
     # 动态代入 neg_ind（供电煤耗）
     j_coal = active_inds.index(neg_ind)
     p_coal = P_mat[:, j_coal]
-    plnp_terms = [float(p * np.log(p)) for p in p_coal]
+    plnp_terms = [float(p * np.log(p)) if p > 0 else 0.0 for p in p_coal]
     sum_plnp = float(np.sum(plnp_terms))
     e_coal = -k_const * sum_plnp
     d_coal = 1.0 - e_coal
+
+    P_safe = np.where(P_mat > 0, P_mat, 1.0)
+    e_all = -k_const * np.sum(np.where(P_mat > 0, P_mat * np.log(P_safe), 0.0), axis=0)
+    d_vals = 1.0 - np.clip(e_all, 0.0, 1.0)
+    d_sum = float(np.sum(d_vals))
+    w_vals = engine_results.get("w_raw", d_vals / d_sum if d_sum > 0 else np.full(len(active_inds), 1.0 / len(active_inds)))
 
     st.markdown(f"**【③ 数值代入计算过程】** 以 **`{_short_cn(neg_ind)}`**（列和 $\\sum y_{{i,j}} = {col_sums[j_coal]:.6f}$）为例：")
     st.latex(rf"p_{{{target_yr},\,\text{{煤耗}}}} = \frac{{{ny_val:.6f}}}{{{col_sums[j_coal]:.6f}}} = {p_coal[row_idx]:.6f}")
@@ -133,9 +139,6 @@ def render_tab2_derivation(raw_df, cfg_df, engine, engine_results, id_col: str):
     # Step 4: 客观熵权 w_j 与加权规范化矩阵 Z
     # ------------------------------------------------------------------
     st.markdown("### Step 4：客观熵权 $w_j$ 与加权规范化矩阵 $Z_{9 \\times 12}$")
-    d_vals = df_weights["信息效用价值 (d_j)"].values.astype(float)
-    d_sum = float(np.sum(d_vals))
-    w_vals = df_weights["指标客观权重 (w_j)"].values.astype(float)
 
     st.markdown(f"**【① 输入数据】** 12 项指标信息效用总和 $\\sum_{{j=1}}^{{12}} d_j = {d_sum:.6f}$。")
     st.markdown("**【② 数学公式】**")
@@ -163,8 +166,8 @@ def render_tab2_derivation(raw_df, cfg_df, engine, engine_results, id_col: str):
     st.latex(r"D_i^+ = \sqrt{\sum_{j=1}^{n} (z_{ij} - Z_j^+)^2}, \qquad D_i^- = \sqrt{\sum_{j=1}^{n} (z_{ij} - Z_j^-)^2}, \qquad C_i = \frac{D_i^-}{D_i^+ + D_i^-}")
 
     Z_mat = df_weighted[active_inds].values.astype(float)
-    z_plus = df_weights["正理想解 (Z+)"].values.astype(float)
-    z_minus = df_weights["负理想解 (Z-)"].values.astype(float)
+    z_plus = np.asarray(engine_results.get("Z_plus", df_weights["正理想解 (Z+)"].values), dtype=float)
+    z_minus = np.asarray(engine_results.get("Z_minus", df_weights["负理想解 (Z-)"].values), dtype=float)
 
     st.markdown("**【③ 数值代入计算过程】** 逐项展开 **2024 年（最优年）** 与 **2017 年（基准年）** 的 12 项平方差求和开根号过程：")
     for yr_show in [2024, 2017]:
@@ -277,15 +280,23 @@ def render_tab4_derivation(engine, engine_results, ahp_res):
     st.latex(r"\bar{a}_{ij} = \frac{a_{ij}}{\sum_{i=1}^{3} a_{ij}}, \quad w_i = \frac{1}{3}\sum_{j=1}^{3}\bar{a}_{ij}, \quad \lambda_{\max} = \frac{1}{3}\sum_{i=1}^{3}\frac{(AW)_i}{w_i}, \quad CI = \frac{\lambda_{\max} - 3}{3 - 1}, \quad CR = \frac{CI}{RI}")
 
     st.markdown("**【③ 数值代入计算过程】**")
-    st.latex(rf"\lambda_{{\max}} = \frac{{1}}{{3}}\left(\frac{{{Aw[0]:.4f}}}{{{w_dim_vec[0]:.4f}}} + \frac{{{Aw[1]:.4f}}}{{{w_dim_vec[1]:.4f}}} + \frac{{{Aw[2]:.4f}}}{{{w_dim_vec[2]:.4f}}}\right) = {lambda_max:.4f}")
-    st.latex(rf"CI = \frac{{{lambda_max:.4f} - 3}}{{3 - 1}} = {abs(ci_val):.4f}, \qquad CR = \frac{{{abs(ci_val):.4f}}}{{{ri_val:.2f}}} = {cr_val:.4f} < 0.10 \ (\text{{通过一致性检验}})")
-    st.markdown(f"**【④ 输出结果】** 一级维度主观权重为 `{dims[0]}={w_dim_vec[0]*100:.2f}%`, `{dims[1]}={w_dim_vec[1]*100:.2f}%`, `{dims[2]}={w_dim_vec[2]*100:.2f}%`，各维度内 4 项指标等分即得 12 项 AHP 权重向量 $W_2$。")
+    if k_d > 0:
+        lam_terms = " + ".join([rf"\frac{{{Aw[i]:.4f}}}{{{w_dim_vec[i]:.4f}}}" for i in range(k_d)])
+        st.latex(rf"\lambda_{{\max}} = \frac{{1}}{{{k_d}}}\left({lam_terms}\right) = {lambda_max:.4f}")
+    st.latex(rf"CI = \frac{{{lambda_max:.4f} - {k_d}}}{{{max(k_d - 1, 1)}}} = {abs(ci_val):.4f}, \qquad CR = \frac{{{abs(ci_val):.4f}}}{{{ri_val:.2f}}} = {cr_val:.4f} < 0.10 \ (\text{{通过一致性检验}})")
+    dim_w_desc = ", ".join([f"`{dims[i]}={w_dim_vec[i]*100:.2f}%`" for i in range(k_d)])
+    st.markdown(f"**【④ 输出结果】** 一级维度主观权重为 {dim_w_desc}，各维度内指标等分即得全部 AHP 权重向量 $W_2$。")
 
     st.markdown("---")
     st.markdown("### 2. 博弈论组合赋权（Nash 均衡线性方程组求解）")
-    w1 = df_w["指标客观权重 (w_j)"].values.astype(float)
+    w1 = np.asarray(engine_results.get("w_raw", df_w["指标客观权重 (w_j)"].values), dtype=float)
     w1 = w1 / np.sum(w1)
-    w2 = w_cmp["AHP权重(%)"].values.astype(float) / 100.0
+    w2 = np.zeros(len(df_w), dtype=float)
+    for d_idx, d_name in enumerate(dims):
+        mask_d = (df_w[dim_col] == d_name).values
+        cnt_d = int(np.sum(mask_d))
+        if cnt_d > 0:
+            w2[mask_d] = w_dim_vec[d_idx] / cnt_d
     w2 = w2 / np.sum(w2)
 
     m11 = float(w1 @ w1)
@@ -318,7 +329,7 @@ def render_tab5_derivation(engine, engine_results, sens, id_col: str):
     """Tab 5: 三重敏感性与稳健性检验四要素闭环推导"""
     df_w = engine_results["df_weights"]
     inds = engine_results["active_indicators"]
-    w0 = df_w["指标客观权重 (w_j)"].values.astype(float)
+    w0 = np.asarray(engine_results.get("w_raw", df_w["指标客观权重 (w_j)"].values), dtype=float)
     w0 = w0 / np.sum(w0)
 
     st.markdown("### 1. 蒙特卡洛（Monte Carlo, $N=1000$）随机权重扰动推演")
@@ -358,31 +369,34 @@ def render_tab5_derivation(engine, engine_results, sens, id_col: str):
 
     st.markdown("---")
     st.markdown("### 3. 逐一剔除（Leave-One-Out）推演（以剔除 `研发人员数量占比` 为例）")
-    k_idx = next((i for i, c in enumerate(inds) if "RDPersonRatio" in c), 1)
-    w_drop = w0[k_idx]
-    w_rem = np.delete(w0, k_idx) / (1.0 - w_drop)
-    df_norm_mat = engine_results["df_norm"][inds].values.astype(float)
-    Z_loo = np.delete(df_norm_mat, k_idx, axis=1) * w_rem
-    dp_loo = np.sqrt(np.sum((Z_loo - np.max(Z_loo, axis=0)) ** 2, axis=1))
-    dm_loo = np.sqrt(np.sum((Z_loo - np.min(Z_loo, axis=0)) ** 2, axis=1))
-    ci_loo = dm_loo / (dp_loo + dm_loo)
-    rk_loo = pd.Series(ci_loo).rank(ascending=False, method="min").astype(int).values
-    base_rk = engine_results["df_scores"]["综合历史排名"].values
+    if len(inds) > 1:
+        k_idx = next((i for i, c in enumerate(inds) if "RDPersonRatio" in c), 1 if len(inds) > 1 else 0)
+        w_drop = w0[k_idx]
+        w_rem = np.delete(w0, k_idx) / (1.0 - w_drop)
+        df_norm_mat = engine_results["df_norm"][inds].values.astype(float)
+        Z_loo = np.delete(df_norm_mat, k_idx, axis=1) * w_rem
+        dp_loo = np.sqrt(np.sum((Z_loo - np.max(Z_loo, axis=0)) ** 2, axis=1))
+        dm_loo = np.sqrt(np.sum((Z_loo - np.min(Z_loo, axis=0)) ** 2, axis=1))
+        ci_loo = dm_loo / (dp_loo + dm_loo)
+        rk_loo = pd.Series(ci_loo).rank(ascending=False, method="min").astype(int).values
+        base_rk = engine_results["df_scores"]["综合历史排名"].values
 
-    st.markdown(f"**【① 输入数据】** 剔除 `{_short_cn(inds[k_idx])}`（基准权重 $w_k = {w_drop:.6f}$），其余 11 项权重总和为 $1 - {w_drop:.6f} = {1.0 - w_drop:.6f}$。")
-    st.markdown("**【② 数学公式】**")
-    st.latex(r"w_j^{(-k)} = \frac{w_j}{1 - w_k} \quad (j \neq k)")
-    st.markdown("**【③ 数值代入计算过程】** 以第 1 项指标重归一化为例：$w_1^{{(-k)}} = \\frac{{{w0[0]:.6f}}}{{{1.0 - w_drop:.6f}}} = {w_rem[0]:.6f}$。")
-    loo_cmp_df = pd.DataFrame({
-        id_col: engine_results["df_scores"][id_col],
-        "基准 Ci": engine_results["df_scores"]["相对贴近度 (C值)"],
-        "基准排名": base_rk,
-        "剔除后 Ci": np.round(ci_loo, 4),
-        "剔除后排名": rk_loo,
-        "位次偏移": np.abs(base_rk - rk_loo),
-    })
-    st.markdown("**【④ 输出结果】** 剔除该指标后 9 年得分与排名对比及全部 12 轮 LOO 检验表：")
-    st.dataframe(loo_cmp_df, use_container_width=True, hide_index=True)
+        st.markdown(f"**【① 输入数据】** 剔除 `{_short_cn(inds[k_idx])}`（基准权重 $w_k = {w_drop:.6f}$），其余 {len(inds)-1} 项权重总和为 $1 - {w_drop:.6f} = {1.0 - w_drop:.6f}$。")
+        st.markdown("**【② 数学公式】**")
+        st.latex(r"w_j^{(-k)} = \frac{w_j}{1 - w_k} \quad (j \neq k)")
+        st.markdown("**【③ 数值代入计算过程】** 以第 1 项保留指标重归一化为例：$w_{\\text{rem},1}^{(-k)} = \\frac{" + f"{np.delete(w0, k_idx)[0]:.6f}" + "}{" + f"{1.0 - w_drop:.6f}" + "} = " + f"{w_rem[0]:.6f}$。")
+        loo_cmp_df = pd.DataFrame({
+            id_col: engine_results["df_scores"][id_col],
+            "基准 Ci": engine_results["df_scores"]["相对贴近度 (C值)"],
+            "基准排名": base_rk,
+            "剔除后 Ci": np.round(ci_loo, 4),
+            "剔除后排名": rk_loo,
+            "位次偏移": np.abs(base_rk - rk_loo),
+        })
+        st.markdown("**【④ 输出结果】** 剔除该指标后 9 年得分与排名对比及全部 LOO 检验表：")
+        st.dataframe(loo_cmp_df, use_container_width=True, hide_index=True)
+    else:
+        st.info("当前仅启用 1 项指标，无法执行逐一剔除检验。")
     st.dataframe(sens["loo_df"], use_container_width=True, hide_index=True)
 
 

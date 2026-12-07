@@ -48,33 +48,37 @@ class UniversalTopsisEngine:
     @staticmethod
     def parse_any_excel(file_path_or_buffer) -> Tuple[pd.DataFrame, pd.DataFrame, str]:
         """
-        超强容错解析任意上传的 Excel 文件，保证 100% 成功解析！
+        超强容错解析任意上传的 Excel/CSV 文件，保证 100% 成功解析！
         返回: (raw_df, config_df, message)
         """
-        xl = pd.ExcelFile(file_path_or_buffer)
-        sheet_names = xl.sheet_names
+        if isinstance(file_path_or_buffer, pd.DataFrame):
+            df_single = file_path_or_buffer.copy()
+            sheet_to_read = "CSV上传数据"
+        else:
+            xl = pd.ExcelFile(file_path_or_buffer)
+            sheet_names = xl.sheet_names
 
-        # 场景 A: 包含配置和数据的标准/近似标准工作簿
-        data_sheet = None
-        config_sheet = None
-        for s in sheet_names:
-            s_clean = s.strip().lower()
-            if any(k in s_clean for k in ["原始数据", "数据", "data", "raw", "panel", "样本"]):
-                if not data_sheet:
-                    data_sheet = s
-            if any(k in s_clean for k in ["配置", "指标", "config", "indicator", "dimension", "权重"]):
-                if not config_sheet:
-                    config_sheet = s
+            # 场景 A: 包含配置和数据的标准/近似标准工作簿
+            data_sheet = None
+            config_sheet = None
+            for s in sheet_names:
+                s_clean = s.strip().lower()
+                if any(k in s_clean for k in ["原始数据", "数据", "data", "raw", "panel", "样本"]):
+                    if not data_sheet:
+                        data_sheet = s
+                if any(k in s_clean for k in ["配置", "指标", "config", "indicator", "dimension", "权重"]):
+                    if not config_sheet:
+                        config_sheet = s
 
-        if data_sheet and config_sheet and data_sheet != config_sheet:
-            raw_df = pd.read_excel(xl, sheet_name=data_sheet)
-            config_df = pd.read_excel(xl, sheet_name=config_sheet)
-            msg = f"成功自动识别并载入双Sheet：数据表【{data_sheet}】与配置表【{config_sheet}】"
-            return raw_df, config_df, msg
+            if data_sheet and config_sheet and data_sheet != config_sheet:
+                raw_df = pd.read_excel(xl, sheet_name=data_sheet)
+                config_df = pd.read_excel(xl, sheet_name=config_sheet)
+                msg = f"成功自动识别并载入双Sheet：数据表【{data_sheet}】与配置表【{config_sheet}】"
+                return raw_df, config_df, msg
 
-        # 场景 B: 单 Sheet 处理
-        sheet_to_read = data_sheet if data_sheet else sheet_names[0]
-        df_single = pd.read_excel(xl, sheet_name=sheet_to_read)
+            # 场景 B: 单 Sheet 处理
+            sheet_to_read = data_sheet if data_sheet else sheet_names[0]
+            df_single = pd.read_excel(xl, sheet_name=sheet_to_read)
 
         # 检查是否为横纵转置格式 (例如第一列是指标名称，后续列是年份 2017, 2018...)
         first_col_vals = df_single.iloc[:, 0].astype(str).tolist()
@@ -275,21 +279,23 @@ class UniversalTopsisEngine:
             weights_records.append(rec)
 
         df_weights = pd.DataFrame(weights_records)
+        df_weights["_w_exact"] = w
 
-        # 6. 多级维度汇总统计 (分别对 一级维度、二级维度等进行聚合汇总)
+        # 6. 多级维度汇总统计 (使用全精度 float64 w 聚合汇总，再做展示舍入)
         hierarchy_summaries = {}
         for h_col in self.hierarchy_cols:
             summary = (
                 df_weights.groupby(h_col)
                 .agg(
                     包含指标数=("指标名称", "count"),
-                    综合权重=("指标客观权重 (w_j)", "sum"),
+                    综合权重=("_w_exact", "sum"),
                 )
                 .reset_index()
             )
             summary["权重占比(%)"] = (summary["综合权重"] * 100).round(2)
             summary["综合权重"] = summary["综合权重"].round(4)
             hierarchy_summaries[h_col] = summary
+        df_weights.drop(columns=["_w_exact"], inplace=True)
 
         primary_dim_col = self.hierarchy_cols[0]
         dim_summary = hierarchy_summaries[primary_dim_col]
@@ -343,6 +349,7 @@ class UniversalTopsisEngine:
             "df_scores": df_scores,
             "Z_plus": Z_plus,
             "Z_minus": Z_minus,
+            "w_raw": w,
         }
         return self.results
 
@@ -602,7 +609,7 @@ class UniversalTopsisEngine:
         inds = self.results["active_indicators"]
         dim_col = self.hierarchy_cols[0]
         dims = self.results["dim_summary"][dim_col].tolist()
-        w_entropy = df_w["指标客观权重 (w_j)"].values.astype(float)
+        w_entropy = self.results.get("w_raw", df_w["指标客观权重 (w_j)"].values).astype(float).copy()
         w_entropy = w_entropy / np.sum(w_entropy)
 
         # 若未显式传入一级维度矩阵，构建默认专家判断矩阵 (新质与绿色同等重要，显著高于传统)
@@ -696,18 +703,22 @@ class UniversalTopsisEngine:
         df_w = self.results["df_weights"]
         dim_col = self.hierarchy_cols[0]
         dims = self.results["dim_summary"][dim_col].tolist()
-        w_base = df_w["指标客观权重 (w_j)"].values.astype(float)
+        w_base = self.results.get("w_raw", df_w["指标客观权重 (w_j)"].values).astype(float).copy()
+        w_base = w_base / np.sum(w_base)
         c_base, r_base = self.calculate_topsis_with_weights(w_base)
         id_series = self.results["df_scores"][self.id_column].values
 
-        # 1. OAT 单因素维度/指标扰动
+        # 1. OAT 单因素维度/指标扰动（单纯形比例重缩：确保目标维度增减 ±pct，其余维度按原比例缩放且权重和恒为 1）
         oat_records = []
         for target in dims:
             mask = (df_w[dim_col] == target).values
+            W_d = float(np.sum(w_base[mask]))
             for pct in [-0.30, -0.20, -0.10, 0.10, 0.20, 0.30]:
+                W_d_new = float(np.clip(W_d * (1.0 + pct), 1e-8, 1.0 - 1e-8))
+                scale_other = (1.0 - W_d_new) / (1.0 - W_d) if (1.0 - W_d) > 1e-12 else 1.0
                 w_pert = w_base.copy()
-                w_pert[mask] = w_pert[mask] * (1.0 + pct)
-                w_pert = np.maximum(w_pert, 1e-8)
+                w_pert[mask] = w_base[mask] * (W_d_new / W_d) if W_d > 1e-12 else w_base[mask]
+                w_pert[~mask] = w_base[~mask] * scale_other
                 c_p, r_p = self.calculate_topsis_with_weights(w_pert)
                 max_shift = int(np.max(np.abs(r_p - r_base)))
                 rho = float(pd.Series(c_p).rank().corr(pd.Series(c_base).rank()))

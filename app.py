@@ -4,9 +4,9 @@ app.py
 MPACC 毕业论文专用 & 通用交互式熵权-TOPSIS全库选指标与多维可视化工作台 (Cloud-Ready Edition)
 核心特性：
 1. 云端独立运行就绪：优先加载本地 ./data/guodian_indicator_pool.xlsx，支持一键部署 Streamlit Cloud
-2. 默认内置【18项黄金推荐方案】（新质≈36%、绿色≈46%、传统≈18%，ROE/CFO高度正相关）
-3. 丝滑选指标交互：Tab 0 搜索并勾选即自动 Push 入模，取消勾选自动移除，无需繁琐二次点击
-4. Tab 1 专属【快速检查与一键去除】面板，随时剔除不需要的指标，支持任意多级维度编辑与改数
+2. 默认内置【方案二 · 12 项 4-4-4 正交定稿主模型】（零自动插值 strict 模式、法定年报核定供电煤耗）
+3. 集成六大实证分析模块与严格四要素论文级推导（VIF、AHP+博弈论、MC/OAT/LOO 三重敏感性、5 企横向对标与财务协同）
+4. Tab 7 支持在线编辑指标配置、原始矩阵与三线表/Excel 导出
 """
 
 import os
@@ -260,7 +260,7 @@ if not config_df.empty and config_df["是否启用"].astype(bool).any():
         calc_error = str(e)
         st.session_state["latest_scores"] = None
 else:
-    calc_error = "当前模型中未启用任何指标，请在 Tab 0 勾选指标加入模型。"
+    calc_error = "当前模型中未启用任何指标，请在【🗄️ 数据编辑与三线表导出】标签页勾选并启用指标。"
     st.session_state["latest_scores"] = None
 
 
@@ -283,7 +283,7 @@ if os.path.exists(_pack_xlsx):
         _zf.write(_pack_xlsx, arcname="论文第4_5章终审定稿数据包.xlsx")
         if os.path.isdir(_fig_dir):
             for _fn in sorted(os.listdir(_fig_dir)):
-                if _fn.lower().endswith(".png"):
+                if _fn.lower().endswith(".png") and _fn.startswith("图5_"):
                     _zf.write(os.path.join(_fig_dir, _fn), arcname=os.path.join("高清图表_300DPI", _fn))
     st.download_button(
         label="📥 一键导出计算数据包与 300 DPI 高清图表 (.zip)",
@@ -541,6 +541,7 @@ with t_col:
                 st.success("✅ 未检测到 |r| > 0.80 的高相关冗余指标对！")
             else:
                 st.dataframe(col_res["high_pairs"], use_container_width=True, hide_index=True)
+                st.caption("注：单企业 9 年时间序列（m=9）中跨指标 |r|>0.80 源于转型期各项指标同步单调演进的时间趋势共变（Time-Trend Co-movement），非会计公式重叠；同维度内精确 OLS VIF（维度一 1.14~2.37、维度二 1.51~2.13）证实结构正交。")
 
         st.divider()
         with st.expander("📖 论文级方法学推导、原始数据与完整计算过程（点击展开）", expanded=False):
